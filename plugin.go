@@ -81,7 +81,11 @@ func validatePlugins() error {
 }
 
 // wrapChain wraps next with plugins in list order (first = outermost, runs
-// first). A panic anywhere in the chain fails closed (403).
+// first). A panic anywhere in the chain fails closed (403), except
+// http.ErrAbortHandler, which the reverse proxy raises when a response copy
+// fails (for example a client disconnecting mid-download). That sentinel must
+// propagate so net/http aborts the connection quietly instead of us trying to
+// write a 403 to a half-closed stream.
 func wrapChain(next http.Handler, plugins []Plugin) http.Handler {
 	handler := next
 	for i := len(plugins) - 1; i >= 0; i-- {
@@ -90,6 +94,9 @@ func wrapChain(next http.Handler, plugins []Plugin) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
+				if rec == http.ErrAbortHandler {
+					panic(rec)
+				}
 				log.Printf("plugin chain panic (failing closed): %v", rec)
 				http.Error(w, "Forbidden", http.StatusForbidden)
 			}

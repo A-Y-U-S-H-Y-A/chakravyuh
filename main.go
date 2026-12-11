@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -170,7 +171,10 @@ func runProxy(opts cliOptions) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := srv.Shutdown(ctx); err != nil {
+			// Long-lived SSE responses may still be open after the grace
+			// period; force-close rather than hang the process.
 			log.Printf("proxy shutdown: %v", err)
+			_ = srv.Close()
 		}
 		stopChildProcess()
 		if hotRuntime != nil {
@@ -433,34 +437,61 @@ func stopChildProcess() {
 
 // --- Proxy ---
 
-func startProxy() (*http.Server, chan error) {
-	targetURL, _ := url.Parse("http://127.0.0.1:" + strconv.Itoa(config.Server.PrivatePort))
-
-	if config.Server.TargetExecutable == "" {
-		checkConnection(targetURL)
-	}
-
-	// Tuned transport: keep-alive pooling keeps the backend responsive, and
-	// there is deliberately no total response timeout, so large downloads and
-	// streaming (SSE/WebSocket) are never cut off by the proxy.
-	transport := &http.Transport{
-		Proxy: http.ProxyFromEnvironment,
+// newBackendTransport builds the transport used to reach the local backend.
+// The backend always lives on loopback, so environment proxy settings are
+// deliberately ignored (Proxy: nil) — HTTP(S)_PROXY must never reroute or
+// observe backend traffic.
+//
+// There is no total response timeout: large downloads and long-lived streams
+// must not be cut off by the proxy. ResponseHeaderTimeout only bounds the wait
+// for the backend's first response byte and can be disabled with
+// backend_header_timeout_sec: 0 for long-poll endpoints.
+func newBackendTransport() *http.Transport {
+	t := &http.Transport{
+		Proxy: nil,
 		DialContext: (&net.Dialer{
 			Timeout:   5 * time.Second,
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
-		MaxIdleConns:          256,
-		MaxIdleConnsPerHost:   128,
-		IdleConnTimeout:       90 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: 1 * time.Second,
-		ForceAttemptHTTP2:     false,
+		MaxIdleConns:        256,
+		MaxIdleConnsPerHost: 128,
+		IdleConnTimeout:     90 * time.Second,
+		TLSHandshakeTimeout: 10 * time.Second,
+		// The proxy itself completes the client's Expect: 100-continue
+		// handshake, so do not wait a second time before streaming the body
+		// upstream (0 sends the body immediately).
+		ExpectContinueTimeout: 0,
+		// Pass Content-Encoding through untouched. Without this, the transport
+		// would add Accept-Encoding: gzip when the client sent none and
+		// transparently decompress the response — which can delay SSE/streamed
+		// bytes and changes Content-Length/Content-Encoding semantics.
+		DisableCompression: true,
+		// The backend is HTTP/1.1 on loopback. WebSocket and generic protocol
+		// upgrades require HTTP/1.1 end-to-end, so h2 is not attempted here.
+		ForceAttemptHTTP2: false,
 	}
 	if config.Server.BackendHeaderTimeoutSec > 0 {
-		transport.ResponseHeaderTimeout = time.Duration(config.Server.BackendHeaderTimeoutSec) * time.Second
+		t.ResponseHeaderTimeout = time.Duration(config.Server.BackendHeaderTimeoutSec) * time.Second
 	}
+	return t
+}
 
-	proxy := &httputil.ReverseProxy{
+// newReverseProxy builds the reverse proxy that forwards to targetURL.
+//
+// Response handling is delegated to net/http/httputil, which already covers
+// the protocol surface a backend may use:
+//   - SSE (text/event-stream) and any response without a Content-Length are
+//     flushed after every write, so events arrive immediately;
+//   - chunked and long-lived streaming responses are never buffered to
+//     completion and have no proxy write deadline;
+//   - HTTP/1.1 protocol upgrades (WebSocket, generic "Upgrade:") are tunnelled
+//     by hijacking the client connection, so messages flow both ways;
+//   - request/response RPC (JSON-RPC, XML-RPC, plain POST) is passed through;
+//   - response trailers (after chunked bodies) are forwarded.
+//
+// The proxy never imposes an overall request/response timeout.
+func newReverseProxy(targetURL *url.URL) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
 		Director: func(req *http.Request) {
 			// Forwarding headers describe the client, not the backend.
 			// Drop anything the client supplied so it cannot spoof its own
@@ -482,9 +513,9 @@ func startProxy() (*http.Server, chan error) {
 			req.URL.Host = targetURL.Host
 			req.Host = targetURL.Host
 		},
-		Transport: transport,
-		// Flush streams promptly (SSE, chunked responses) instead of
-		// buffering them until the backend finishes.
+		Transport: newBackendTransport(),
+		// SSE and unknown-length responses flush immediately regardless of
+		// this value; it only bounds buffering for known-length responses.
 		FlushInterval: 100 * time.Millisecond,
 		ModifyResponse: func(r *http.Response) error {
 			for key, value := range config.Headers {
@@ -495,10 +526,57 @@ func startProxy() (*http.Server, chan error) {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			// A client that hung up (or a cancelled request) is not a proxy
+			// failure, and there is nobody left to answer.
+			if errors.Is(err, context.Canceled) || r.Context().Err() != nil {
+				return
+			}
 			log.Printf("proxy: backend error for %s %s from %s: %v", r.Method, r.URL.Path, r.RemoteAddr, err)
 			http.Error(w, "Bad Gateway", http.StatusBadGateway)
 		},
 	}
+}
+
+// newPublicServer builds the listener configuration. There is deliberately no
+// ReadTimeout/WriteTimeout: a slow upload or a long download is the
+// client's/backend's business, not a reason for the proxy to cut the
+// connection. Slowloris is covered by ReadHeaderTimeout plus
+// max_request_bytes. IdleTimeout only applies between requests, so long-lived
+// SSE responses and hijacked WebSocket connections are unaffected.
+func newPublicServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    config.Server.MaxHeaderBytes,
+		ErrorLog:          log.New(os.Stderr, "http: ", log.LstdFlags),
+	}
+}
+
+// newServerTLSConfig returns the public TLS policy. All listed suites are
+// AEAD/ECDHE and are valid for HTTP/2, which net/http enables automatically on
+// ServeTLS/ListenAndServeTLS unless TLSNextProto is overridden.
+func newServerTLSConfig() *tls.Config {
+	return &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		CipherSuites: []uint16{
+			tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+			tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+			tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+			tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+		},
+		PreferServerCipherSuites: true,
+	}
+}
+
+func startProxy() (*http.Server, chan error) {
+	targetURL, _ := url.Parse("http://127.0.0.1:" + strconv.Itoa(config.Server.PrivatePort))
+
+	if config.Server.TargetExecutable == "" {
+		checkConnection(targetURL)
+	}
+
+	proxy := newReverseProxy(targetURL)
 
 	limitedProxy := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// A body-scanning plugin may have hit max_request_bytes while
@@ -539,35 +617,15 @@ func startProxy() (*http.Server, chan error) {
 	fmt.Printf("🛡️  Secure proxy active: http://localhost%s -> port %d\n", addr, config.Server.PrivatePort)
 	fmt.Printf("📊 Max request size: %d MB\n", config.Server.MaxRequestBytes/(1024*1024))
 
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           hotRT,
-		ReadHeaderTimeout: 10 * time.Second,
-		// No ReadTimeout/WriteTimeout: a slow upload or a long download is
-		// the client's/backend's business, not a reason for the proxy to cut
-		// the connection. Slowloris is covered by ReadHeaderTimeout plus
-		// max_request_bytes.
-		IdleTimeout:    120 * time.Second,
-		MaxHeaderBytes: config.Server.MaxHeaderBytes,
-		ErrorLog:       log.New(os.Stderr, "http: ", log.LstdFlags),
-	}
+	srv := newPublicServer(hotRT)
+	srv.Addr = addr
 
 	errCh := make(chan error, 1)
 	go func() {
 		var err error
 		if config.Server.UseHTTPS {
-			tlsConfig := &tls.Config{
-				MinVersion: tls.VersionTLS12,
-				CipherSuites: []uint16{
-					tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-					tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-					tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-					tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-				},
-				PreferServerCipherSuites: true,
-			}
-			srv.TLSConfig = tlsConfig
-			fmt.Println("🔒 TLS: 1.2+ with AEAD cipher suites")
+			srv.TLSConfig = newServerTLSConfig()
+			fmt.Println("🔒 TLS: 1.2+ with AEAD cipher suites (HTTP/2 enabled)")
 			err = srv.ListenAndServeTLS(config.Server.CertFile, config.Server.KeyFile)
 		} else {
 			err = srv.ListenAndServe()

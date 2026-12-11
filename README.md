@@ -16,6 +16,7 @@ Chakravyuh ("chakra-vyuh", a defensive formation) sits in front of your applicat
 - [Why use it](#why-use-it)
 - [Quick start](#quick-start)
 - [How it works](#how-it-works)
+- [Protocols & streaming](#protocols--streaming)
 - [Configuration](#configuration)
 - [Web UI](#web-ui)
 - [Plugins](#plugins)
@@ -110,6 +111,37 @@ Request ────────▶│  TLS / header hardening / size limit     
 - **Response filter**: injects your headers and removes `Server` / `X-Powered-By`.
 - **Body limit**: `max_request_bytes` (default 10 MB).
 - **Plugins**: inspect the request and either pass it or return `403`. Nothing is throttled; blocked requests are rejected immediately.
+- **Streaming**: responses are never buffered to completion. SSE, chunked, large downloads, trailers and WebSocket upgrades pass straight through (see [Protocols & streaming](#protocols--streaming)).
+
+---
+
+## Protocols & streaming
+
+Chakravyuh forwards the HTTP surface a normal web app uses. It does not buffer a response to completion and does not impose a total read or write timeout.
+
+| Traffic | Supported | Notes |
+|---|---|---|
+| HTTP/1.1 request/response | ✅ | keep-alive, chunked transfer encoding, `Expect: 100-continue` |
+| HTTP/2 from clients (over TLS) | ✅ | negotiated by ALPN when `use_https` is on; HTTP/1.1 to the loopback origin |
+| RPC over HTTP (JSON-RPC, XML-RPC, plain POST) | ✅ | ordinary request/response |
+| gRPC-Web | ✅ | it is HTTP/1.1 with framed payloads |
+| Server-Sent Events (SSE) | ✅ | `text/event-stream` is flushed after every write |
+| Chunked / unknown-length streaming | ✅ | flushed after every write, no write deadline |
+| Large uploads and downloads | ✅ | no total read/write timeout |
+| WebSocket | ✅ | HTTP/1.1 `Upgrade` is tunnelled bidirectionally |
+| Generic `Upgrade:` protocols | ✅ | any `101 Switching Protocols` is tunnelled |
+| Response trailers | ✅ | forwarded after a chunked body |
+| Native gRPC (h2c) | ❌ | needs HTTP/2 to the loopback origin; front gRPC services with a gRPC-aware proxy |
+| WebSocket over HTTP/2 (RFC 8441) | ❌ | browsers use HTTP/1.1 for WebSocket, so this is rarely needed |
+| `CONNECT` tunnelling | ❌ | this is a reverse proxy, not a forward proxy |
+| `103 Early Hints` | ❌ | informational responses are dropped |
+
+Long-lived connections stay open as long as either side keeps them alive. Two settings matter:
+
+- `backend_header_timeout_sec` only bounds the wait for the **first** response byte. Set it to `0` for endpoints that legitimately delay headers (long-poll).
+- Body-inspecting plugins read the request body to scan it. If an upload must stream without being buffered, keep body rules off that endpoint or cap `max_scan_bytes`.
+
+[`proxy_comm_test.go`](proxy_comm_test.go) exercises WebSocket upgrades (through the plugin chain), SSE, chunked streaming, trailers and HTTP/2 against real servers.
 
 ---
 
@@ -159,12 +191,12 @@ Request ────────▶│  TLS / header hardening / size limit     
 | `private_port` | required | Port your app listens on (localhost). |
 | `target_executable` | `""` | Empty = manual mode. Otherwise Chakravyuh launches the app (allowlist: node, python, python3, dotnet, java, ruby, php). |
 | `target_args` | `[]` | Arguments for the launched app. |
-| `use_https` / `cert_file` / `key_file` | `false` | Serve TLS directly. TLS 1.2+ with AEAD ciphers. |
+| `use_https` / `cert_file` / `key_file` | `false` | Serve TLS directly. TLS 1.2+ with AEAD ciphers; HTTP/2 is negotiated automatically for clients. |
 | `max_request_bytes` | 10 MB | Request body cap. `0` selects the default. Plugins that read bodies never spool more than this. |
 | `health_check_retries` / `health_check_interval` | 30 / 1s | Wait for a supervised app to come up. |
-| `backend_header_timeout_sec` | 60 | Give up if the backend sends no headers for this long. A response that is already streaming is never cut off. Use a generous value for slow origins. |
+| `backend_header_timeout_sec` | 60 | Give up if the backend sends no **response headers** for this long. Streams that already started are never cut off. Use `0` for long-poll endpoints that delay headers. |
 | `max_header_bytes` | 1 MiB | Header size cap (slowloris/oversized-header protection). |
-| `max_scan_bytes` | `0` | How much of a request body plugins inspect. `0` = the whole body. Forwarding is never truncated. |
+| `max_scan_bytes` | `0` | How much of a request body plugins inspect. `0` = the whole body. Forwarding is never truncated; set a cap to avoid buffering very large uploads. |
 | `allow_remote_plugin_urls` | `false` | Permit external plugins on non-loopback hosts. Off by default so a descriptor cannot exfiltrate traffic. |
 | `allow_arbitrary_plugin_commands` | `false` | Permit any executable as an external plugin. Off by default; keep it off if anyone else can edit descriptors. |
 | `allowed_plugin_commands` | `[]` | Extra executable names to allow for external plugins. |
@@ -411,13 +443,15 @@ All agent calls use `Authorization: Bearer <token>`.
 
 ### Proxy
 
-- TLS 1.2+ with AEAD cipher suites when HTTPS is enabled.
+- TLS 1.2+ with AEAD cipher suites when HTTPS is enabled; HTTP/2 for clients over ALPN.
 - Request size and header size caps; slow-header timeout.
-- No total read/write timeout, so large uploads/downloads and streaming are not cut off.
+- No total read/write timeout, so large uploads/downloads and streaming are not cut off. SSE and unknown-length responses are flushed after every write.
+- HTTP/1.1 upgrades (WebSocket, generic `Upgrade:`) are tunnelled by hijacking the client connection; plugins pass the original `ResponseWriter` through, so hijacking and flushing keep working.
+- Backend traffic always goes to loopback and ignores `HTTP(S)_PROXY` from the environment.
 - `Server` and `X-Powered-By` stripped; configured headers injected.
 - Header values validated against CRLF injection.
 - Supervisor executable allowlist; child process gets a minimal environment.
-- Backend errors return `502` instead of leaking internals.
+- Backend errors return `502` instead of leaking internals; a client that disconnects is not treated as a backend failure.
 
 ### Plugins
 
@@ -476,6 +510,12 @@ That is intentional. Set `ui.bind` to a reachable address, set `ui.token`, and f
 
 **A large upload is slow**
 Body-inspecting plugins stream the body to a temp file. Set `max_scan_bytes` (e.g. `1048576`) if you do not need to inspect large uploads, or remove body rules.
+
+**WebSocket disconnects immediately / SSE doesn't stream**
+Make sure the origin uses HTTP/1.1 for the upgrade (browsers do) and that `backend_header_timeout_sec` is not too small for a backend that delays headers. SSE and chunked responses are flushed after every write; a buffering layer *behind* Chakravyuh (an app server or CDN) is the usual cause.
+
+**gRPC fails**
+Native gRPC needs HTTP/2 all the way to the origin. This proxy speaks HTTP/1.1 to the loopback origin, so front gRPC with a gRPC-aware proxy. gRPC-Web over HTTP/1.1 works.
 
 **Ports 80/443 fail on Linux**
 Grant the capability instead of running as root:
