@@ -1,0 +1,12 @@
+{
+  "name": "example-python",
+  "type": "external",
+  "command": "python",
+  "args": ["plugins/examples/python_plugin.py"],
+  "port": 18099,
+  "env": { "PORT": "18099" },
+  "timeout_ms": 500,
+  "max_concurrent": 32,
+  "fail_mode": "open",
+  "priority": 50
+}

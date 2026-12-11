@@ -1,184 +1,505 @@
 # Chakravyuh 🛡️
 
-A lightweight, high-performance reverse proxy and security middleware designed to wrap any web application. Chakravyuh allows you to inject security headers, manage SSL termination, and effectively "move" your web server to a secure, private port while exposing a hardened public interface.
+**A tiny, hardened reverse proxy that puts a security layer in front of any web app — without touching your app's code.**
 
-Built in Go with security-first design, it compiles to a single, dependency-free binary for Windows, Linux, and macOS.
+Chakravyuh ("chakra-vyuh", a defensive formation) sits in front of your application, injects security headers, terminates TLS, hides your app on a private port, and blocks known attacks before they reach it. It also gives you a web dashboard and a live plugin system, so you can add protections without restarting anything.
 
-## 🚀 Key Features
+- One static binary. No runtime, no installer, no dependencies.
+- **Zero-dependency plugins**: declarative rules need nothing; external plugins are just JSON over HTTP, so Python, Node, Go, Rust, PHP or a shell script all work.
+- **Central master server**: add, delete, enable, disable and push plugins to every proxy node from one place.
+- **Built for availability**: short plugin timeouts, a circuit breaker, no request throttling, and no proxy-imposed cutoffs for long downloads or streaming.
 
-- **Header Injection**: Automatically injects security headers (HSTS, CSP, X-Frame-Options) to achieve A+ scores on Mozilla Observatory
-- **Port Management (Supervisor Mode)**: Launches your web server as a child process, forcing it to run on a private port (via env vars) while Chakravyuh handles public traffic
-- **Manual Mode**: Acts as a gateway for already running services on specific ports
-- **SSL Termination**: Handles HTTPS/TLS encryption with hardened TLS 1.2+ configuration
-- **Security Hardening**: Request size limiting to prevent DoS attacks
-- **Cross-Platform**: Works seamlessly on Windows Servers, Linux, and macOS
+---
 
-## 📦 Installation
+## Contents
 
-### Option 1: Build from Source (Recommended)
+- [Why use it](#why-use-it)
+- [Quick start](#quick-start)
+- [How it works](#how-it-works)
+- [Configuration](#configuration)
+- [Web UI](#web-ui)
+- [Plugins](#plugins)
+- [Master server](#master-server)
+- [Security model](#security-model)
+- [Built-in CVE defenses](#built-in-cve-defenses)
+- [Troubleshooting](#troubleshooting)
+- [Support the project](#support-the-project)
+- [License](#license)
 
-You need Go installed.
+---
 
-1. Clone the repository
-2. Compile the binary for your OS:
+## Why use it
 
-**Windows:**
-```bash
-go build -o Chakravyuh.exe main.go
+Most apps need the same five things and implement them badly, late, or not at all:
+
+1. Security headers (CSP, HSTS, frame options…)
+2. TLS with modern settings
+3. A private origin port that is not exposed to the internet
+4. Request size limits and basic attack filtering
+5. A quick way to add a virtual patch for a CVE while the real patch waits
+
+Chakravyuh does all five in one binary you can drop next to any app.
+
+```
+Internet ──▶ Chakravyuh :443 (public, hardened) ──▶ 127.0.0.1:5000 (your app, private)
 ```
 
-**Linux/macOS:**
+Your app keeps running exactly as it does today. You change one port, run Chakravyuh, and the public surface becomes smaller and stricter.
+
+---
+
+## Quick start
+
+### 1. Get the binary
+
+**Build from source** (Go 1.21+):
+
 ```bash
-go build -o Chakravyuh main.go
+git clone https://github.com/A-Y-U-S-H-Y-A/chakravyuh.git
+cd chakravyuh
+go build -o Chakravyuh .
 ```
 
-## 🏃 Usage
+Windows adds `.exe`; prebuilt binaries are attached to releases and CI artifacts. Run the test suite with `go test ./...`.
 
-Chakravyuh is entirely configuration-driven. You must provide the path to a JSON configuration file as the only argument.
+### 2. Start the dashboard
 
 ```bash
-# Windows
-.\Chakravyuh.exe config.json
-
-# Linux/macOS
-./Chakravyuh config.json
+./Chakravyuh
 ```
 
-## ⚙️ Configuration Guide
+Open <http://127.0.0.1:7878>. The dashboard writes `chakravyuh.json` when you save.
 
-The configuration file controls the server behavior and headers to be injected. It consists of two main blocks: `server` and `headers`.
+### 3. Point it at your app
 
-### 1. The `server` Block
+In the **Config** tab, set:
 
-| Field | Type | Required | Default | Description |
-|-------|------|----------|---------|-------------|
-| `public_port` | Int | Yes | - | The port Chakravyuh listens on (e.g., 80, 443) |
-| `private_port` | Int | Yes | - | The internal port your actual web app is running on |
-| `target_executable` | String | No | `""` | **Supervisor Mode:** Path to your app's executable. Must be whitelisted (node, python, python3, dotnet, java, ruby, php).<br>**Manual Mode:** Leave empty `""` to connect to an already running app |
-| `target_args` | Array | No | `[]` | Arguments to pass to the executable (e.g., `["server.js"]`) |
-| `use_https` | Bool | No | `false` | Set to `true` to enable SSL with hardened TLS 1.2+ configuration |
-| `cert_file` | String | If HTTPS | - | Path to `.crt` or `.pem` file |
-| `key_file` | String | If HTTPS | - | Path to `.key` file |
-| `max_request_bytes` | Int | No | `10485760` | Maximum request body size in bytes (default: 10MB) |
-| `health_check_retries` | Int | No | `30` | Number of health check attempts when starting supervised process |
-| `health_check_interval` | Int | No | `1` | Seconds between health check attempts |
+- **Public port**: `3000` (or `80`/`443`)
+- **Private port**: the port your app already listens on, e.g. `5000`
+- Leave **Run app for me** empty if the app is already running.
 
-### 2. The `headers` Block
+Save, then click **Start proxy**. Requests to `http://localhost:3000` now go through Chakravyuh to your app on port 5000.
 
-Define key-value pairs for HTTP headers. These overwrite any headers sent by the backend server.
+Want it to launch the app too? Set **Run app for me** to `node`, `python`, `dotnet`, `java`, `ruby` or `php`, and add the script arguments. Chakravyuh starts the app, waits for it to answer, then proxies to it.
 
-**Security Note**: Headers are validated to prevent CRLF injection attacks.
+### CLI-only
 
-## 🔒 Security Features
+```bash
+./Chakravyuh config.json            # proxy + UI
+./Chakravyuh config.json --no-ui    # proxy only
+```
 
-### Whitelisted Executables
-Only these executables are allowed in Supervisor Mode (security against command injection):
-- `node`
-- `python` / `python3`
-- `dotnet`
-- `java`
-- `ruby`
-- `php`
+---
 
-### TLS Hardening
-When HTTPS is enabled, Chakravyuh enforces:
-- Minimum TLS 1.2
-- Strong cipher suites only (AES-GCM)
-- Server-preferred cipher suite ordering
+## How it works
 
-### Request Protection
-- Maximum request size limits (configurable, default 10MB)
-- Read/Write/Idle timeouts to prevent slowloris attacks
-- Server fingerprint removal
+```
+                 ┌──────────────────────────────────────────────┐
+Request ────────▶│  TLS / header hardening / size limit          │
+                 │        │                                     │
+                 │        ▼                                     │
+                 │  plugin chain (hot + built-in)               │
+                 │  rules → external → CVE patches              │
+                 │        │ block? 403 : pass                   │
+                 │        ▼                                     │
+                 │  reverse proxy ──▶ 127.0.0.1:private_port     │
+                 └──────────────────────────────────────────────┘
+```
 
-### Clean Environment
-Child processes receive only necessary environment variables, preventing credential leakage from parent process.
+- **Director**: rewrites the request to the private origin and forwards `Host`/`X-Forwarded-*`.
+- **Response filter**: injects your headers and removes `Server` / `X-Powered-By`.
+- **Body limit**: `max_request_bytes` (default 10 MB).
+- **Plugins**: inspect the request and either pass it or return `403`. Nothing is throttled; blocked requests are rejected immediately.
 
-## 🛠️ Modes of Operation
+---
 
-### Mode A: Supervisor Mode (Automated)
+## Configuration
 
-**Best for:** Binaries, Python scripts, Node.js apps that accept a `PORT` env variable.
-
-Chakravyuh launches your application for you. It sets the `PORT` environment variable to the `private_port` value, forcing your app to listen internally.
+`chakravyuh.json` (see [`sample.json`](sample.json)):
 
 ```json
 {
   "server": {
-    "public_port": 80,
-    "private_port": 8080,
-    "target_executable": "node",
-    "target_args": ["server.js"],
-    "max_request_bytes": 5242880
+    "public_port": 3000,
+    "private_port": 5000,
+    "target_executable": "",
+    "target_args": [],
+    "use_https": false,
+    "cert_file": "",
+    "key_file": "",
+    "max_request_bytes": 10485760,
+    "health_check_retries": 30,
+    "health_check_interval": 1,
+    "backend_header_timeout_sec": 60,
+    "max_header_bytes": 1048576,
+    "max_scan_bytes": 0,
+    "allow_remote_plugin_urls": false,
+    "allow_arbitrary_plugin_commands": false,
+    "allowed_plugin_commands": []
   },
-  "headers": { }
+  "headers": {
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "strict-origin-when-cross-origin"
+  },
+  "plugins_dir": "plugins",
+  "plugins": [
+    { "name": "cve-2026-142748", "enabled": true, "config": { "action": "block" } }
+  ],
+  "ui": { "enabled": true, "bind": "127.0.0.1:7878" },
+  "master": { "enabled": false }
 }
 ```
 
-### Mode B: Manual Mode (Decoupled)
+### `server`
 
-**Best for:** Docker containers, IIS, complex services, or apps already running.
+| Field | Default | What it does |
+|---|---|---|
+| `public_port` | required | Port clients connect to. |
+| `private_port` | required | Port your app listens on (localhost). |
+| `target_executable` | `""` | Empty = manual mode. Otherwise Chakravyuh launches the app (allowlist: node, python, python3, dotnet, java, ruby, php). |
+| `target_args` | `[]` | Arguments for the launched app. |
+| `use_https` / `cert_file` / `key_file` | `false` | Serve TLS directly. TLS 1.2+ with AEAD ciphers. |
+| `max_request_bytes` | 10 MB | Request body cap. `0` selects the default. Plugins that read bodies never spool more than this. |
+| `health_check_retries` / `health_check_interval` | 30 / 1s | Wait for a supervised app to come up. |
+| `backend_header_timeout_sec` | 60 | Give up if the backend sends no headers for this long. A response that is already streaming is never cut off. Use a generous value for slow origins. |
+| `max_header_bytes` | 1 MiB | Header size cap (slowloris/oversized-header protection). |
+| `max_scan_bytes` | `0` | How much of a request body plugins inspect. `0` = the whole body. Forwarding is never truncated. |
+| `allow_remote_plugin_urls` | `false` | Permit external plugins on non-loopback hosts. Off by default so a descriptor cannot exfiltrate traffic. |
+| `allow_arbitrary_plugin_commands` | `false` | Permit any executable as an external plugin. Off by default; keep it off if anyone else can edit descriptors. |
+| `allowed_plugin_commands` | `[]` | Extra executable names to allow for external plugins. |
 
-Chakravyuh assumes your app is already running on `localhost:private_port`. It simply forwards traffic.
+### `headers`
+
+Header name → value. Values are validated to reject CRLF injection. These overwrite whatever the backend sends.
+
+### `ui`
+
+| Field | Default | Notes |
+|---|---|---|
+| `enabled` | `true` | Set `false` for CLI-only. |
+| `bind` | `127.0.0.1:7878` | Loopback by default. Binding elsewhere prints a warning. |
+| `token` | `""` | When set, mutating UI requests need `Authorization: Bearer <token>` or `X-Chakravyuh-Token`. Needed for any off-loopback bind. |
+
+### `master`
+
+| Field | Default | Notes |
+|---|---|---|
+| `enabled` | `false` | Connect this proxy to a central master. |
+| `url` | `""` | Master base URL. `https://` is required off-loopback. |
+| `token` | `""` | Shared secret, 16+ characters. Same value as the master. |
+| `node_id` | auto | Stable node identity. |
+| `node_name` | auto | Friendly name in the master UI. |
+| `poll_interval_sec` | `10` | How often the node fetches plugin changes (minimum 2). |
+
+---
+
+## Web UI
+
+The dashboard follows a monochrome, terminal-inspired design and works offline:
+
+- **Dashboard** — state, uptime, PID, loaded plugins, last exit, master link, rolling log.
+- **Config** — server, TLS, plugin hardening, headers, built-in defenses, master connection, raw JSON.
+- **Plugins** — list, create, edit and delete hot plugin descriptors. Changes apply in about a second.
+- **Fleet** — master connection status, last sync, applied plugins, manual sync.
+- **Logs** — the last 500 log lines.
+
+If you set `ui.token`, enter it in the small **ui token** box in the top bar. It is stored only in that browser's local storage.
+
+Start/stop controls are available in management mode (the UI runs the proxy as a child process). In attached mode the proxy belongs to the terminal process, so stop it with Ctrl+C.
+
+---
+
+## Plugins
+
+There are two kinds:
+
+### 1. Built-in (compiled) plugins
+
+Shipped with the binary and enabled in `plugins`:
+
+```json
+"plugins": [
+  { "name": "cve-2026-142748", "enabled": true, "config": { "action": "block" } }
+]
+```
+
+Unknown plugin names fail startup. A typo must never silently leave you unprotected.
+
+### 2. Hot plugins (drop-in, no restart)
+
+Set `"plugins_dir": "plugins"` and drop `*.json` descriptor files in it. A watcher applies changes atomically within a second. Invalid files are skipped and logged; the last good chain keeps serving.
+
+#### Declarative `rules` — no runtime, no dependencies
 
 ```json
 {
-  "server": {
-    "public_port": 80,
-    "private_port": 8080,
-    "target_executable": ""
-  },
-  "headers": { }
+  "name": "block-installer",
+  "type": "rules",
+  "action": "block",
+  "priority": 10,
+  "rules": [
+    { "field": "path", "op": "contains", "value": "/core/install.php" },
+    { "field": "header:Authorization", "op": "regex", "value": "a{64,}=" },
+    { "field": "body", "op": "contains", "value": "ex:serializable" }
+  ]
 }
 ```
 
-## 📝 Example Configurations
+- **Fields**: `path`, `query`, `header:<name>`, `cookie`, `body`
+- **Ops**: `contains`, `equals` (not for `body`), `regex`
+- Matching is case-insensitive unless `"case_sensitive": true`.
+- Bodies are streamed in overlapping chunks, so a marker split across a 32 KiB boundary is still found.
+- `"action": "log"` detects without blocking (useful for a trial run).
+- `"fail_mode": "open"` (default) allows the request if scanning itself fails; `"closed"` blocks.
 
-An example configuration is sample.json.
+A full rules example is in [`plugins/examples/example_rules.json`](plugins/examples/example_rules.json).
 
-## 🔐 Security Best Practices
+#### External `external` — any language, standard library only
 
-### Firewall Configuration
-- **Allow** inbound traffic on `public_port` (e.g., 80, 443)
-- **Block** external access to `private_port` (only localhost should access it)
+Chakravyuh starts your program (no shell), sends a JSON description of the request, and applies the verdict.
 
-### Certificate Management
-- For HTTPS, ensure your `cert_file` includes the full certificate chain if using Let's Encrypt
-- Keep private keys secure with appropriate file permissions (`chmod 600` on Linux)
-- Rotate certificates before expiration
+```json
+{
+  "name": "my-filter",
+  "type": "external",
+  "command": "python",
+  "args": ["plugins/examples/python_plugin.py"],
+  "port": 18099,
+  "env": { "PORT": "18099" },
+  "timeout_ms": 500,
+  "max_concurrent": 32,
+  "fail_mode": "open"
+}
+```
 
-### Process Privileges
-- On Linux/macOS, if binding to ports 80/443, you may need to run as root initially
-- Consider using `setcap` on Linux to allow binding to privileged ports without root:
-  ```bash
-  sudo setcap 'cap_net_bind_service=+ep' ./Chakravyuh
-  ```
+Request:
 
-### Configuration File Security
-- Protect your config file with appropriate permissions
-- Never commit config files with credentials to version control
-- Validate configuration before deployment
+```json
+{
+  "method": "POST",
+  "path": "/login",
+  "request_uri": "/login?next=/",
+  "raw_query": "next=/",
+  "headers": { "User-Agent": ["..."] },
+  "remote_addr": "203.0.113.9:54321",
+  "body_file": "/tmp/chakravyuh-body-123",
+  "body_size": 42
+}
+```
 
-### Request Size Limits
-- Adjust `max_request_bytes` based on your application needs
-- Smaller limits = better DoS protection
-- Consider your largest expected upload size
+Response:
 
-## ⚠️ Important Notes
+```json
+{ "action": "allow" }
+```
 
-### Whitelisted Executables Only
-Chakravyuh only allows execution of whitelisted programs (node, python, python3, dotnet, java, ruby, php) to prevent command injection attacks. If you need to run a different executable, you must:
-1. Use Manual Mode and start your application separately, OR
-2. Modify the source code to add your executable to the whitelist
+or
 
-### Environment Variables
-For security, child processes receive a **clean environment** with only these variables:
-- `PORT` - Set to your `private_port`
-- `ASPNETCORE_URLS` - For .NET applications
-- `PATH` - For executable resolution
+```json
+{ "action": "block", "reason": "credential stuffing pattern" }
+```
 
-If your application requires additional environment variables, you'll need to modify the source code or use Manual Mode.
+- `body_file` is a temporary file you can read during the call (empty when there is no body).
+- `"fail_mode": "open"` (default) allows traffic when the plugin errors, times out or is saturated. `"closed"` blocks instead — choose it only for plugins central to security.
+- `"max_concurrent"` caps in-flight calls. Beyond the cap the plugin's `fail_mode` decides (allowed by default); requests are never queued behind the plugin.
+- A circuit breaker opens after 3 consecutive failures for 30 seconds; during that window `fail_mode` again decides.
+- Commands are allowlisted by default (`node`, `python`, `python3`, `dotnet`, `java`, `ruby`, `php`, `perl`, `deno`, `bun`). Add names in `allowed_plugin_commands`, or set `allow_arbitrary_plugin_commands` only if you fully trust everyone who can edit descriptors.
+- Plugin processes get a minimal environment (no inherited secrets).
 
-## 📄 License
+Ready-to-run examples:
 
-GNU GPL v3
+- [`plugins/examples/python_plugin.py`](plugins/examples/python_plugin.py) — Python 3, standard library only
+- [`plugins/examples/node_plugin.js`](plugins/examples/node_plugin.js) — Node.js, built-in `http` only
+- [`plugins/examples/external.json`](plugins/examples/external.json) — descriptor for either
+
+### Writing a compiled plugin
+
+Drop `plugin_<name>.go` in the repo root:
+
+```go
+package main
+
+func init() { RegisterPlugin("my-plugin", newMyPlugin) }
+
+type myPlugin struct{}
+
+func newMyPlugin(cfg json.RawMessage) (Plugin, error) { return &myPlugin{}, nil }
+func (p *myPlugin) Name() string                     { return "my-plugin" }
+func (p *myPlugin) Wrap(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/blocked" {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+```
+
+Rebuild and add it to `plugins`. Compiled plugins are trusted code.
+
+---
+
+## Master server
+
+One master controls many Chakravyuh nodes.
+
+### Start the master
+
+```bash
+./Chakravyuh master \
+  --master-bind=0.0.0.0:9090 \
+  --master-token='a-long-random-shared-secret' \
+  --master-ui-token='console-password'
+```
+
+- Plugin library: `master-plugins/` (`--master-dir` to change).
+- Master console: `http://<host>:9090`.
+- The token is required (16+ characters). Use HTTPS in front of the master for any non-loopback deployment.
+- A non-loopback bind needs `--master-ui-token` unless you pass `--master-allow-any-bind`.
+- Behind a reverse proxy, always set `--master-ui-token`: proxied requests arrive from loopback, so the console would otherwise be reachable without a password.
+
+### Connect a node
+
+In each proxy's config:
+
+```json
+"master": {
+  "enabled": true,
+  "url": "https://master.example.com:9090",
+  "token": "a-long-random-shared-secret",
+  "node_name": "edge-mumbai-01",
+  "poll_interval_sec": 10
+}
+```
+
+Restart the proxy once. It appears in the master console under **Fleet**.
+
+### Control plugins from the master
+
+In the master console's **Plugin library**:
+
+- **Push plugin** — validates the descriptor, stores it, and sends it to the selected nodes (`*` = all).
+- **Edit** — load a descriptor back into the editor.
+- **Disable / Enable** — instantly adds or removes it on the selected nodes.
+- **Delete** — removes the file from the master and from every node on its next poll.
+- **Reload** (Fleet row) — asks that node to reload its plugin chain immediately.
+
+The node writes master-managed files as `master-<name>.json` in its `plugins_dir`, removing files the master no longer wants. Local descriptors are never deleted by the master.
+
+### Master API
+
+All agent calls use `Authorization: Bearer <token>`.
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/master/sync` | Agent heartbeat + fetch desired plugins/commands |
+| `POST` | `/api/master/register` | Explicit registration (sync also registers) |
+| `GET` | `/api/master/nodes` | Fleet state |
+| `GET` | `/api/master/plugins` | Plugin library |
+| `POST` | `/api/master/plugins` | Add/update a plugin |
+| `DELETE` | `/api/master/plugins/{file}` | Delete a plugin |
+| `POST` | `/api/master/plugins/{file}/toggle` | Enable/disable |
+| `POST` | `/api/master/nodes/{id}/command` | Queue a plugin `reload` (or `sync`) |
+| `GET` | `/api/master/status` | Counts, uptime, version |
+| `GET` | `/api/master/logs` | Recent master activity |
+
+---
+
+## Security model
+
+### Proxy
+
+- TLS 1.2+ with AEAD cipher suites when HTTPS is enabled.
+- Request size and header size caps; slow-header timeout.
+- No total read/write timeout, so large uploads/downloads and streaming are not cut off.
+- `Server` and `X-Powered-By` stripped; configured headers injected.
+- Header values validated against CRLF injection.
+- Supervisor executable allowlist; child process gets a minimal environment.
+- Backend errors return `502` instead of leaking internals.
+
+### Plugins
+
+- Descriptor file names are restricted to `[A-Za-z0-9._-]+.json`; symlinks are ignored.
+- External plugin commands are allowlisted; URLs are loopback-only unless explicitly allowed.
+- Plugin processes receive `PATH`, locale/temp variables and their own declared `env` only.
+- Panics in the plugin chain fail closed; plugin failures/timeouts fail open by default to protect availability. Tune per plugin with `fail_mode`.
+- Verdict bodies are size-capped, timeouts are capped, and in-flight calls are capped. Nothing queues unboundedly.
+
+### UI and master
+
+- Loopback bind by default.
+- Cross-origin state changes are rejected (Origin check).
+- Optional bearer token (`ui.token` / `--master-ui-token`) for remote consoles.
+- Security headers on every UI response (`CSP`, `X-Frame-Options: DENY`, `no-store`).
+- Master agent tokens are compared in constant time.
+- Master plugin descriptors are validated before being stored or applied.
+
+**Threat model note:** the UI and master are admin surfaces. Whoever can reach them can add attack-blocking rules *and* external plugin code. Protect them like SSH: loopback or VPN, a token, TLS, and a firewall.
+
+---
+
+## Built-in CVE defenses
+
+These are virtual patches. They protect you while you schedule the real vendor patch.
+
+| Plugin | Product / CVE | What it blocks |
+|---|---|---|
+| `cve-2026-142748` | ASP.NET "NemesIIS", CVSS 9.8 | Encoded path shape used by the compiler-directive injection, `winsxs`+`default.aspx` hunt path, decoded control characters in paths. |
+| `cve-2026-132165` | Drupal core installer RCE ("Fail2Install"), CVSS 9.8, KEV | Requests to `/core/install.php`. The follow-up `cve-2026-136716` (same installer mitigation) is registered too. Use `"action": "log"` during a legitimate install. |
+| `cve-2026-145705` | IIS2Bleed (`HTTP.sys`), CVSS 7.5 | 8.3 short-name paths, multipart `Range`, inverted ranges. Single-range streaming passes. |
+| `cve-2026-114938` | Java4Shell, OpenJDK Base64 | The 64+ `A` + `=` trigger in auth headers, cookies, query, path or body. |
+| `cve-2026-125812` | WP Rocket RCE, CVSS 9.8 | `rocket_beacon` POSTs whose payload carries a `.php` URL. Legitimate beacons pass. |
+| `cve-2026-129448` | Apache Roller XML-RPC deserialization, CVSS 9.8, KEV | Extension markers in `/roller-services/xmlrpc` bodies; optional endpoint block. |
+
+Enable only the ones that match your stack. Each accepts `{"action": "log"}` for a detect-only rollout.
+
+---
+
+## Troubleshooting
+
+**"Target service failed to start"**
+Your app did not answer on the private port. Run it manually first, or increase `health_check_retries` / `health_check_interval`.
+
+**Everything returns 403**
+A plugin is blocking. Check the log line naming the plugin and rule. Switch it to `"action": "log"` to confirm.
+
+**Everything returns 502**
+The backend is down or the private port is wrong. `502` comes from Chakravyuh; `403` comes from a plugin.
+
+**Master node stays offline**
+The node cannot reach `master.url`, or the token differs. The node UI's **Fleet** tab shows the last error verbatim.
+
+**UI works locally but not from another machine**
+That is intentional. Set `ui.bind` to a reachable address, set `ui.token`, and firewall it.
+
+**A large upload is slow**
+Body-inspecting plugins stream the body to a temp file. Set `max_scan_bytes` (e.g. `1048576`) if you do not need to inspect large uploads, or remove body rules.
+
+**Ports 80/443 fail on Linux**
+Grant the capability instead of running as root:
+
+```bash
+sudo setcap 'cap_net_bind_service=+ep' ./Chakravyuh
+```
+
+---
+
+## Support the project
+
+If Chakravyuh saves you time:
+
+- **Star the repo** — it helps other people find it.
+- **Share it** with someone who runs a small web app.
+- **Report bugs and ideas** at <https://github.com/A-Y-U-S-H-Y-A/chakravyuh/issues>.
+- **Contribute** — plugin descriptors, CVE virtual patches, docs and translations are all welcome. Keep changes small and include a test where it makes sense.
+- **Run it in front of one real service** and tell me what broke. That feedback is the most useful kind.
+
+Found a security issue? Please open a private report through GitHub Security Advisories instead of a public issue.
+
+---
+
+## License
+
+GNU General Public License v3.0. See [LICENSE](LICENSE).

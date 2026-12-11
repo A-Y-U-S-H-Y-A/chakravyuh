@@ -1,0 +1,12 @@
+{
+  "name": "example-rules",
+  "type": "rules",
+  "action": "log",
+  "priority": 100,
+  "rules": [
+    { "field": "path", "op": "contains", "value": "/.git/config" },
+    { "field": "path", "op": "regex", "value": "/\\.(env|bak|sql)$" },
+    { "field": "header:User-Agent", "op": "contains", "value": "sqlmap" },
+    { "field": "body", "op": "contains", "value": "ex:serializable" }
+  ]
+}

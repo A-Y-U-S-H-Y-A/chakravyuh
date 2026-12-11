@@ -1,0 +1,21 @@
+# Build artifacts
+Chakravyuh
+Chakravyuh.exe
+chakravyuh
+chakravyuh.exe
+*.test
+
+# Local runtime state (the UI writes this)
+/chakravyuh.json
+/master-plugins/
+plugins/.master-state.json
+plugins/master-*.json
+
+# Local test scratch space
+/testtmp/
+/test/
+
+# Editor / OS noise
+.DS_Store
+Thumbs.db
+*.log

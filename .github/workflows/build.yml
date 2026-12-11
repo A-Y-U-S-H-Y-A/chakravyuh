@@ -41,7 +41,11 @@ jobs:
             -s -w \
             -X main.version='dev-$(git rev-parse --short HEAD)' \
             -X main.buildDate='$(date -u +%Y-%m-%d)'" \
-            -o "$output" main.go
+            -o "$output" .
+
+      - name: Test
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: go test ./...
 
       - name: Upload binary
         uses: actions/upload-artifact@v4

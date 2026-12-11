@@ -2,7 +2,20 @@
   "server": {
     "public_port": 3000,
     "private_port": 5000,
-    "use_https": false
+    "target_executable": "",
+    "target_args": [],
+    "use_https": false,
+    "cert_file": "",
+    "key_file": "",
+    "max_request_bytes": 10485760,
+    "max_scan_bytes": 0,
+    "max_header_bytes": 1048576,
+    "backend_header_timeout_sec": 60,
+    "health_check_retries": 30,
+    "health_check_interval": 1,
+    "allow_remote_plugin_urls": false,
+    "allow_arbitrary_plugin_commands": false,
+    "allowed_plugin_commands": []
   },
   "headers": {
     "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'self';",
@@ -12,5 +25,26 @@
     "X-XSS-Protection": "1; mode=block",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Permissions-Policy": "geolocation=(), microphone=(), camera=()"
+  },
+  "ui": {
+    "enabled": true,
+    "bind": "127.0.0.1:7878"
+  },
+  "plugins_dir": "plugins",
+  "plugins": [
+    { "name": "cve-2026-142748", "enabled": true, "config": { "action": "block" } },
+    { "name": "cve-2026-132165", "enabled": true, "config": { "action": "block" } },
+    { "name": "cve-2026-145705", "enabled": true, "config": { "action": "block" } },
+    { "name": "cve-2026-114938", "enabled": true, "config": { "action": "block" } },
+    { "name": "cve-2026-125812", "enabled": true, "config": { "action": "block" } },
+    { "name": "cve-2026-129448", "enabled": true, "config": { "action": "block" } }
+  ],
+  "master": {
+    "enabled": false,
+    "url": "",
+    "token": "",
+    "node_id": "",
+    "node_name": "",
+    "poll_interval_sec": 10
   }
 }
