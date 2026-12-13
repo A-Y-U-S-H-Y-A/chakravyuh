@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+
+	"chakravyuh/plugins"
 )
 
 // Plugin is an in-process HTTP middleware module. A plugin inspects (and may
@@ -18,15 +20,16 @@ import (
 //	  {"name": "cve-2026-142748", "enabled": true, "config": {"action": "block"}}
 //	]
 //
-// To add one: drop a new plugin_<name>.go in this directory whose init()
-// calls RegisterPlugin, then list it in the config. No core changes needed.
-type Plugin interface {
-	Name() string
-	Wrap(next http.Handler) http.Handler
-}
+// The compiled-in CVE plugins live in the plugins/ package (one
+// plugin_cve_<id>.go file each); Plugin and PluginFactory are aliases to
+// that package's types so the rest of the main package keeps using the
+// short names. To add one: drop a new plugin_<name>.go in plugins/ whose
+// init() calls RegisterPlugin, then list it in the config. No core changes
+// needed.
+type Plugin = plugins.Plugin
 
 // PluginFactory builds a plugin from its raw JSON "config" object (may be nil).
-type PluginFactory func(cfg json.RawMessage) (Plugin, error)
+type PluginFactory = plugins.Factory
 
 // PluginConfig is one entry of the "plugins" array in config.json.
 type PluginConfig struct {
@@ -37,15 +40,26 @@ type PluginConfig struct {
 
 func (pc PluginConfig) IsEnabled() bool { return pc.Enabled == nil || *pc.Enabled }
 
-var pluginRegistry = map[string]PluginFactory{}
-
 // RegisterPlugin makes a factory available under name. Called from init().
 func RegisterPlugin(name string, factory PluginFactory) {
-	if _, dup := pluginRegistry[name]; dup {
-		panic(fmt.Sprintf("plugin %q registered twice", name))
-	}
-	pluginRegistry[name] = factory
+	plugins.RegisterPlugin(name, factory)
 }
+
+// init wires the plugins/ package's hooks to main-package state: the live
+// max_scan_bytes config and the spooling body scanner (plugin_hot.go).
+func init() {
+	plugins.ConfigProvider = func() int64 { return config.Server.MaxScanBytes }
+	plugins.BodyScanner = scanBodyFully
+}
+
+// Short aliases for the shared detection helpers (implemented in
+// plugins/helpers.go), used by the hot rules plugin in this package.
+func foldForMatch(s string) string { return plugins.FoldForMatch(s) }
+func decodeRounds(s string) string { return plugins.DecodeRounds(s) }
+func requestPaths(r *http.Request) []string {
+	return plugins.RequestPaths(r)
+}
+func truncate(s string, n int) string { return plugins.Truncate(s, n) }
 
 // errUnknownPlugin is returned for a name with no registered factory. Startup
 // fails closed: a typo must never silently run Chakravyuh unprotected.
@@ -54,11 +68,7 @@ func errUnknownPlugin(name string) error {
 }
 
 func registeredPluginNames() []string {
-	names := make([]string, 0, len(pluginRegistry))
-	for n := range pluginRegistry {
-		names = append(names, n)
-	}
-	return names
+	return plugins.Names()
 }
 
 // validatePlugins checks every enabled plugin in config resolves to a
@@ -69,7 +79,7 @@ func validatePlugins() error {
 		if !pc.IsEnabled() {
 			continue
 		}
-		factory, ok := pluginRegistry[pc.Name]
+		factory, ok := plugins.Lookup(pc.Name)
 		if !ok {
 			return errUnknownPlugin(pc.Name)
 		}
@@ -108,13 +118,13 @@ func wrapChain(next http.Handler, plugins []Plugin) http.Handler {
 // applyPlugins builds the static chain from the "plugins" config array
 // (compiled-in plugins, in config order).
 func applyPlugins(next http.Handler) (http.Handler, []string, error) {
-	var plugins []Plugin
+	var chain []Plugin
 	var loaded []string
 	for _, pc := range config.Plugins {
 		if !pc.IsEnabled() {
 			continue
 		}
-		factory, ok := pluginRegistry[pc.Name]
+		factory, ok := plugins.Lookup(pc.Name)
 		if !ok {
 			return nil, nil, errUnknownPlugin(pc.Name)
 		}
@@ -122,8 +132,8 @@ func applyPlugins(next http.Handler) (http.Handler, []string, error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("plugin %q: %w", pc.Name, err)
 		}
-		plugins = append(plugins, p)
+		chain = append(chain, p)
 		loaded = append(loaded, p.Name())
 	}
-	return wrapChain(next, plugins), loaded, nil
+	return wrapChain(next, chain), loaded, nil
 }

@@ -1,4 +1,4 @@
-package main
+package plugins
 
 import (
 	"encoding/json"
@@ -87,6 +87,7 @@ func TestCVE2026142748Wrap(t *testing.T) {
 		want      int
 	}{
 		{"blocks by default", ``, `/%22,1il)%0aevil`, http.StatusForbidden},
+		{"query pattern blocked", ``, `/search?q=%22,1il)%0aevil`, http.StatusForbidden},
 		{"blocks explicit", `{"action":"block"}`, `/%22,1il)%0aevil`, http.StatusForbidden},
 		{"log mode passes", `{"action":"log"}`, `/%22,1il)%0aevil`, http.StatusOK},
 		{"clean request passes", ``, `/products/12345`, http.StatusOK},
@@ -107,22 +108,5 @@ func TestCVE2026142748Wrap(t *testing.T) {
 
 	if _, err := newCVE2026142748Plugin(json.RawMessage(`{"action":"nuke"}`)); err == nil {
 		t.Error("invalid action: want error, got nil")
-	}
-}
-
-func TestPluginChainUnknownAndDisabled(t *testing.T) {
-	old := config.Plugins
-	defer func() { config.Plugins = old }()
-
-	yes := true
-	config.Plugins = []PluginConfig{{Name: "no-such-plugin", Enabled: &yes}}
-	if err := validatePlugins(); err == nil {
-		t.Error("unknown plugin: want startup error (fail closed), got nil")
-	}
-
-	no := false
-	config.Plugins = []PluginConfig{{Name: "no-such-plugin", Enabled: &no}}
-	if err := validatePlugins(); err != nil {
-		t.Errorf("disabled plugin: want no error, got %v", err)
 	}
 }

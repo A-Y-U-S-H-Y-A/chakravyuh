@@ -1,4 +1,4 @@
-package main
+package plugins
 
 import (
 	"encoding/json"
@@ -76,8 +76,15 @@ var shortNameSegment = regexp.MustCompile(`^[a-z0-9_!#$&'()\[\]{}-]{1,6}~\d{1,2}
 
 func matchIIS2Bleed(r *http.Request) (string, bool) {
 	for _, p := range requestPaths(r) {
-		decoded := foldForMatch(decodeRounds(p))
+		decoded := strings.ReplaceAll(foldForMatch(decodeRounds(p)), `\`, "/")
 		for _, seg := range strings.Split(decoded, "/") {
+			// Normalize forms Windows/IIS still resolves to the same 8.3
+			// alias: trailing dot/space (Win32 strips them), ADS suffix
+			// (seg::$DATA), and ;path-params.
+			if j := strings.IndexAny(seg, ";:\x00"); j >= 0 {
+				seg = seg[:j]
+			}
+			seg = strings.TrimRight(seg, ". ")
 			if shortNameSegment.MatchString(seg) {
 				return "short-name", true
 			}

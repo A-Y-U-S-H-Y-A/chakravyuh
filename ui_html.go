@@ -158,6 +158,12 @@ tr:last-child td{border-bottom:none}
 .toast.show{opacity:1;transform:none}
 .toast.success{border-left:3px solid var(--green)}
 .toast.error{border-left:3px solid var(--red);color:var(--red)}
+
+/* ── Help (?) tooltips ─────────────────────────────────────── */
+.help-btn{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex-shrink:0;border-radius:50%;border:1px solid var(--border-2);color:var(--fg-3);font-family:var(--mono);font-size:.62rem;font-weight:700;line-height:1;cursor:help;position:relative;margin-left:6px;vertical-align:middle;background:transparent}
+.help-btn:hover,.help-btn:focus-visible{color:var(--bg);background:var(--accent);border-color:var(--accent);outline:none}
+.help-btn::after{content:attr(data-tip);position:absolute;left:-8px;bottom:calc(100% + 8px);width:252px;max-width:72vw;background:var(--bg-4);color:var(--fg);border:1px solid var(--border-2);padding:9px 11px;font-family:var(--sans);font-size:.72rem;font-weight:400;line-height:1.5;letter-spacing:0;text-transform:none;white-space:normal;text-align:left;opacity:0;transform:translateY(3px);pointer-events:none;transition:opacity var(--t),transform var(--t);z-index:9996;box-shadow:0 10px 28px rgba(0,0,0,.55)}
+.help-btn:hover::after,.help-btn:focus-visible::after{opacity:1;transform:translateY(0)}
 </style></head><body>
 
 <header id="topnav">
@@ -173,7 +179,7 @@ tr:last-child td{border-bottom:none}
     <button class="nav-tab" data-panel="logs">Logs</button>
   </div>
   <div class="nav-right">
-    <input id="uiToken" type="password" placeholder="ui token" title="Only needed when ui.token is set">
+    <input id="uiToken" type="password" placeholder="ui token" title="Only needed when ui.token is set"><span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Admin UI password. Only needed if ui.token is set in Config (required when the UI binds beyond this machine). Stored only in this browser.">?</span>
     <span class="pill" id="statePill"><span class="dot"></span><span id="stateText">…</span></span>
   </div>
 </header>
@@ -183,26 +189,26 @@ tr:last-child td{border-bottom:none}
   <!-- DASHBOARD -->
   <section id="panel-dash" class="panel active">
     <div class="page-head">
-      <div><div class="page-title">Dashboard</div><div class="page-sub">Live proxy status</div></div>
+      <div><div class="page-title">Dashboard<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Live status of this proxy instance: whether it is running, how long it has been up, which protection plugins are loaded, and how the app process is run.">?</span></div><div class="page-sub">Live proxy status</div></div>
       <button class="btn btn-ghost btn-sm" id="refreshBtn">Refresh</button>
     </div>
     <div class="stat-grid">
-      <div class="stat"><b id="sumState">—</b><span>Proxy state</span></div>
-      <div class="stat"><b id="sumUptime">0s</b><span>Uptime</span></div>
-      <div class="stat"><b id="sumPlugins">0</b><span>Plugins loaded</span></div>
-      <div class="stat"><b id="sumMode">—</b><span>Mode</span></div>
+      <div class="stat"><b id="sumState">—</b><span>Proxy state<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Whether the proxy process is running, stopped, or has crashed.">?</span></span></div>
+      <div class="stat"><b id="sumUptime">0s</b><span>Uptime<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="How long the proxy process has been running since it last started.">?</span></span></div>
+      <div class="stat"><b id="sumPlugins">0</b><span>Plugins loaded<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="How many protection plugins are active right now: built-in CVE plugins enabled in Config, plus hot descriptor plugins.">?</span></span></div>
+      <div class="stat"><b id="sumMode">—</b><span>Mode<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="MANUAL: Chakravyuh only proxies to an app you run yourself. SUPERVISOR: Chakravyuh also starts your app and keeps it running.">?</span></span></div>
     </div>
     <div class="grid2">
       <div class="card">
-        <div class="card-header"><div class="card-title">Proxy</div><span class="badge" id="modeBadge">—</span></div>
+        <div class="card-header"><div class="card-title">Proxy<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Core status: run mode, process ID, config file in use, loaded plugins, hot-plugin folder, and last crash reason if any. Start/Stop control the proxy process itself.">?</span></div><span class="badge" id="modeBadge">—</span></div>
         <div class="card-body">
           <dl class="rows">
-            <dt>Mode</dt><dd id="stMode">—</dd>
-            <dt>Process</dt><dd id="stPid">—</dd>
-            <dt>Config</dt><dd id="stCfg">—</dd>
-            <dt>Plugins</dt><dd id="stPlugins">—</dd>
-            <dt>Hot dir</dt><dd id="stDir">—</dd>
-            <dt id="stExitLabel" class="hidden">Last exit</dt><dd id="stExit" class="err hidden"></dd>
+            <dt>Mode<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="MANUAL = you run your app yourself, Chakravyuh only proxies. SUPERVISOR = Chakravyuh launches and watches your app.">?</span></dt><dd id="stMode">—</dd>
+            <dt>Process<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Operating-system process ID (PID) of the proxy process.">?</span></dt><dd id="stPid">—</dd>
+            <dt>Config<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Path of the config file this instance loaded at startup.">?</span></dt><dd id="stCfg">—</dd>
+            <dt>Plugins<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Names of the protection plugins currently active on this instance.">?</span></dt><dd id="stPlugins">—</dd>
+            <dt>Hot dir<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Folder watched for hot-plugin JSON descriptors (the Plugins tab). Empty means hot plugins are disabled.">?</span></dt><dd id="stDir">—</dd>
+            <dt id="stExitLabel" class="hidden">Last exit<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Why the proxy process last exited. Shown only after an exit or crash.">?</span></dt><dd id="stExit" class="err hidden"></dd>
           </dl>
           <div class="actions">
             <button class="btn btn-primary" id="startBtn">Start proxy</button>
@@ -212,21 +218,21 @@ tr:last-child td{border-bottom:none}
         </div>
       </div>
       <div class="card">
-        <div class="card-header"><div class="card-title">Master link</div><span class="badge" id="masterBadge">off</span></div>
+        <div class="card-header"><div class="card-title">Master link<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Connection to the optional central master server that can remotely manage plugins on this instance. Off is normal for a standalone proxy.">?</span></div><span class="badge" id="masterBadge">off</span></div>
         <div class="card-body">
           <dl class="rows">
-            <dt>Master</dt><dd id="dashMasterUrl">not configured</dd>
-            <dt>Node ID</dt><dd id="dashNodeId">—</dd>
-            <dt>Last sync</dt><dd id="dashLastSync">—</dd>
-            <dt>Applied</dt><dd id="dashApplied">—</dd>
-            <dt>Error</dt><dd id="dashMasterErr" class="err">—</dd>
+            <dt>Master<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="URL of the central master server, or not configured for a standalone proxy.">?</span></dt><dd id="dashMasterUrl">not configured</dd>
+            <dt>Node ID<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="This instance's ID at the master. Auto-generated and kept if left blank in Config.">?</span></dt><dd id="dashNodeId">—</dd>
+            <dt>Last sync<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Last time this instance successfully synced configuration/plugins with the master.">?</span></dt><dd id="dashLastSync">—</dd>
+            <dt>Applied<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Plugins the master has applied to this instance.">?</span></dt><dd id="dashApplied">—</dd>
+            <dt>Error<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Last master-link error, if any. A dash means healthy.">?</span></dt><dd id="dashMasterErr" class="err">—</dd>
           </dl>
           <div class="actions"><button class="btn btn-secondary" id="syncNowBtn">Sync now</button></div>
         </div>
       </div>
     </div>
     <div class="card">
-      <div class="card-header"><div class="card-title">Recent log</div><span class="muted">last 200 lines</span></div>
+      <div class="card-header"><div class="card-title">Recent log<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="The last 200 log lines, including plugin block decisions like action=block with the rule that fired.">?</span></div><span class="muted">last 200 lines</span></div>
       <div class="card-body"><pre id="dashLogs"></pre></div>
     </div>
   </section>
@@ -234,48 +240,48 @@ tr:last-child td{border-bottom:none}
   <!-- CONFIG -->
   <section id="panel-config" class="panel">
     <div class="page-head">
-      <div><div class="page-title">Configuration</div><div class="page-sub" id="cfgPath">—</div></div>
+      <div><div class="page-title">Configuration<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="All settings for this proxy instance, saved in its config file. Most Server settings apply after you save and restart the proxy. Hot (descriptor) plugins on the Plugins tab apply immediately, no restart needed.">?</span></div><div class="page-sub" id="cfgPath">—</div></div>
     </div>
     <div class="card">
-      <div class="card-header"><div class="card-title">Server</div><span class="muted">applies on proxy restart</span></div>
+      <div class="card-header"><div class="card-title">Server<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Ports, app process, HTTPS, size limits, UI and security settings for this instance. Saved values apply when the proxy (re)starts.">?</span></div><span class="muted">applies on proxy restart</span></div>
       <div class="card-body">
         <div class="form-grid">
-          <div class="field"><label>Public port</label><input id="fPublicPort" type="number" min="1" max="65535" placeholder="3000"></div>
-          <div class="field"><label>Private port</label><input id="fPrivatePort" type="number" min="1" max="65535" placeholder="5000"></div>
-          <div class="field"><label>Run app for me (supervisor)</label><input id="fTargetExe" list="exeList" placeholder="empty = manual (node, python, java…)">
+          <div class="field"><label>Public port<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="The port everything connects to - Chakravyuh listens here and inspects traffic. Example: 3000 means http://your-server:3000 goes through the proxy first, then to your app.">?</span></label><input id="fPublicPort" type="number" min="1" max="65535" placeholder="3000"></div>
+          <div class="field"><label>Private port<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="The port your actual application listens on. Checked requests accepted on the public port are forwarded here. Only the proxy should talk to your app directly.">?</span></label><input id="fPrivatePort" type="number" min="1" max="65535" placeholder="5000"></div>
+          <div class="field"><label>Run app for me (supervisor)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Optional: program Chakravyuh should launch and supervise, such as node, python or java. Leave empty if your app already runs separately (manual mode - you start it yourself).">?</span></label><input id="fTargetExe" list="exeList" placeholder="empty = manual (node, python, java…)">
             <datalist id="exeList"><option value="node"></option><option value="python"></option><option value="python3"></option><option value="dotnet"></option><option value="java"></option><option value="ruby"></option><option value="php"></option></datalist>
           </div>
-          <div class="field"><label>App arguments (comma separated)</label><input id="fTargetArgs" placeholder="server.js"></div>
-          <div class="field"><label>Certificate file</label><input id="fCert" placeholder="cert.pem"></div>
-          <div class="field"><label>Private key file</label><input id="fKey" placeholder="key.pem"></div>
-          <label class="check"><input type="checkbox" id="fUseHTTPS"> Use HTTPS</label>
+          <div class="field"><label>App arguments (comma separated)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Command-line arguments for the app program above, comma-separated. Example: server.js. Ignored in manual mode.">?</span></label><input id="fTargetArgs" placeholder="server.js"></div>
+          <div class="field"><label>Certificate file<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="HTTPS only: path to the TLS certificate file presented to clients on the public port.">?</span></label><input id="fCert" placeholder="cert.pem"></div>
+          <div class="field"><label>Private key file<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="HTTPS only: path to the private key matching the certificate file.">?</span></label><input id="fKey" placeholder="key.pem"></div>
+          <label class="check"><input type="checkbox" id="fUseHTTPS"> Use HTTPS<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Serve the public port over HTTPS using the certificate and key files above. The connection from proxy to your app keeps its own setting.">?</span></label>
           <div></div>
-          <div class="field"><label>Max request size (bytes)</label><input id="fMaxBytes" type="number" min="0" placeholder="10485760"></div>
-          <div class="field"><label>Max body scan (bytes, 0 = all)</label><input id="fMaxScan" type="number" min="0" placeholder="0"></div>
-          <div class="field"><label>Backend header timeout (s)</label><input id="fBackendTimeout" type="number" min="0" placeholder="60"></div>
-          <div class="field"><label>Max header bytes</label><input id="fMaxHeader" type="number" min="0" placeholder="1048576"></div>
-          <div class="field"><label>Health retries (supervisor)</label><input id="fHealthRetries" type="number" min="0" placeholder="30"></div>
-          <div class="field"><label>Health interval (seconds)</label><input id="fHealthInterval" type="number" min="0" placeholder="1"></div>
-          <div class="field"><label>Plugins directory</label><input id="fPluginsDir" placeholder="plugins"></div>
-          <div class="field"><label>UI address (bind)</label><input id="fUIBind" placeholder="127.0.0.1:7878"></div>
-          <div class="field"><label>UI token (optional)</label><input id="fUIToken" placeholder="required off-loopback"></div>
-          <label class="check"><input type="checkbox" id="fUIEnabled" checked> Web UI alongside proxy</label>
-          <label class="check"><input type="checkbox" id="fAllowRemoteURLs"> Allow remote plugin URLs</label>
-          <label class="check"><input type="checkbox" id="fAllowAnyCmd"> Allow arbitrary plugin commands</label>
-          <div class="field wide"><label>Extra allowed plugin commands (comma separated)</label><input id="fAllowedCmds" placeholder="node, python3"></div>
+          <div class="field"><label>Max request size (bytes)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Largest request body (bytes) the proxy accepts and spools for inspection. Bigger requests are rejected with 413 instead of filling memory/disk. 10485760 = 10 MB. 0 disables the cap.">?</span></label><input id="fMaxBytes" type="number" min="0" placeholder="10485760"></div>
+          <div class="field"><label>Max body scan (bytes, 0 = all)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="How many body bytes the protection plugins inspect for attacks. 0 = inspect the entire body, which is recommended. Raise a limit only for huge uploads where full scanning is too slow.">?</span></label><input id="fMaxScan" type="number" min="0" placeholder="0"></div>
+          <div class="field"><label>Backend header timeout (s)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Seconds to wait for your app to start responding before giving up with an error.">?</span></label><input id="fBackendTimeout" type="number" min="0" placeholder="60"></div>
+          <div class="field"><label>Max header bytes<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Largest total size of all request headers accepted. Protects against header-overflow abuse. 1048576 = 1 MB.">?</span></label><input id="fMaxHeader" type="number" min="0" placeholder="1048576"></div>
+          <div class="field"><label>Health retries (supervisor)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Supervisor mode only: how many times to check your app responds after starting it, before giving up.">?</span></label><input id="fHealthRetries" type="number" min="0" placeholder="30"></div>
+          <div class="field"><label>Health interval (seconds)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Supervisor mode only: seconds between app health checks after launch.">?</span></label><input id="fHealthInterval" type="number" min="0" placeholder="1"></div>
+          <div class="field"><label>Plugins directory<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Folder of hot-plugin JSON descriptors (Plugins tab). Files there load and reload live as they change. Leave empty to disable hot plugins.">?</span></label><input id="fPluginsDir" placeholder="plugins"></div>
+          <div class="field"><label>UI address (bind)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Address this admin UI listens on, e.g. 127.0.0.1:7878. Keep 127.0.0.1 unless you deliberately want admin access from other machines.">?</span></label><input id="fUIBind" placeholder="127.0.0.1:7878"></div>
+          <div class="field"><label>UI token (optional)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Optional password for this admin UI. Required automatically if the UI binds beyond this machine. Paste the same token in the box at the top-right of this page.">?</span></label><input id="fUIToken" placeholder="required off-loopback"></div>
+          <label class="check"><input type="checkbox" id="fUIEnabled" checked> Web UI alongside proxy<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Run this admin UI in the same process as the proxy (the page you are using). Turn off for a proxy-only deployment with no admin page.">?</span></label>
+          <label class="check"><input type="checkbox" id="fAllowRemoteURLs"> Allow remote plugin URLs<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Security setting, off by default: allow descriptor plugins to fetch more plugin code from http/https URLs. That is remote code execution by design - leave off unless you fully control the source.">?</span></label>
+          <label class="check"><input type="checkbox" id="fAllowAnyCmd"> Allow arbitrary plugin commands<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Security setting, off by default: allow external plugin programs that are not on the trusted list. Plugin programs run on this machine - only enable for programs you trust.">?</span></label>
+          <div class="field wide"><label>Extra allowed plugin commands (comma separated)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Names of external plugin programs (e.g. node, python3) trusted to run as plugins, beyond the built-in safe list. Only add programs you trust - plugin programs execute on this machine.">?</span></label><input id="fAllowedCmds" placeholder="node, python3"></div>
         </div>
-        <div class="sub">Central master (optional)</div>
+        <div class="sub">Central master (optional)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Settings for the optional central master connection (fleet management). Skip this whole section for a single standalone proxy.">?</span></div>
         <div class="form-grid">
-          <label class="check"><input type="checkbox" id="fMasterEnabled"> Connect to master</label>
+          <label class="check"><input type="checkbox" id="fMasterEnabled"> Connect to master<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Enable the link to a central master server that remotely manages plugins here. Leave off for a standalone proxy.">?</span></label>
           <div></div>
-          <div class="field"><label>Master URL</label><input id="fMasterURL" placeholder="https://master.example.com:9090"></div>
-          <div class="field"><label>Node ID</label><input id="fNodeID" placeholder="auto"></div>
-          <div class="field"><label>Node name</label><input id="fNodeName" placeholder="auto"></div>
-          <div class="field"><label>Master token</label><input id="fMasterToken" type="password" placeholder="shared secret, 16+ chars"></div>
-          <div class="field"><label>Poll interval (seconds)</label><input id="fPoll" type="number" min="2" placeholder="10"></div>
+          <div class="field"><label>Master URL<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Address of your central master server including port, e.g. https://master.example.com:9090.">?</span></label><input id="fMasterURL" placeholder="https://master.example.com:9090"></div>
+          <div class="field"><label>Node ID<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="This instance's identity at the master. Leave empty to auto-generate one and reuse it.">?</span></label><input id="fNodeID" placeholder="auto"></div>
+          <div class="field"><label>Node name<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Friendly label for this instance in the master UI. Leave empty to auto-generate.">?</span></label><input id="fNodeName" placeholder="auto"></div>
+          <div class="field"><label>Master token<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Shared secret between this instance and the master (16+ characters). Must match the master's token exactly.">?</span></label><input id="fMasterToken" type="password" placeholder="shared secret, 16+ chars"></div>
+          <div class="field"><label>Poll interval (seconds)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="How often, in seconds, this instance asks the master for new configuration/plugins. Lower = faster updates, more traffic.">?</span></label><input id="fPoll" type="number" min="2" placeholder="10"></div>
         </div>
 
-        <div class="sub">Security headers</div>
+        <div class="sub">Security headers<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="HTTP response headers Chakravyuh adds to every response from your app - browser protections against clickjacking, content sniffing, and similar tricks. Pick a preset, adjust its value, or Remove rows you do not want.">?</span></div>
         <div id="hdrRows"></div>
         <div class="actions" style="margin-top:4px">
           <select id="hdrPreset">
@@ -287,20 +293,20 @@ tr:last-child td{border-bottom:none}
             <option value="Referrer-Policy">Referrer-Policy</option>
             <option value="Permissions-Policy">Permissions-Policy</option>
           </select>
-          <button class="btn btn-ghost btn-sm" id="addHdr" type="button">Add header</button>
+          <span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Adds a new header row (name = value) using the preset chosen on the left. The header is then added to responses your app sends.">?</span><button class="btn btn-ghost btn-sm" id="addHdr" type="button">Add header</button>
         </div>
 
-        <div class="sub">Defense plugins (built-in)</div>
+        <div class="sub">Defense plugins (built-in)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Built-in CVE protection plugins compiled into Chakravyuh. Tick each one this instance should enforce; they inspect every request before it reaches your app. Changes apply on proxy restart. Hover a plugin name for what it blocks.">?</span></div>
         <div id="builtinPlugins" class="muted">loading…</div>
 
         <div id="cfgNote" class="err" style="margin-top:10px"></div>
         <div class="actions">
-          <button class="btn btn-primary" id="saveCfg">Save config</button>
+          <button class="btn btn-primary" id="saveCfg">Save config</button><span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Writes the form values to the config file. Server settings take effect on proxy (re)start; hot descriptor plugins apply live immediately.">?</span>
           <span class="muted">server settings apply on proxy (re)start; hot plugins apply live</span>
         </div>
 
         <details>
-          <summary>Advanced — raw JSON</summary>
+          <summary>Advanced — raw JSON<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="The full configuration as JSON, for experts. Saving here overwrites the form fields above. Prefer the form unless you need a setting it does not expose.">?</span></summary>
           <textarea id="cfg" spellcheck="false"></textarea>
           <div class="actions"><button class="btn btn-secondary" id="saveRaw">Save raw JSON</button></div>
         </details>
@@ -311,22 +317,22 @@ tr:last-child td{border-bottom:none}
   <!-- PLUGINS -->
   <section id="panel-plugins" class="panel">
     <div class="page-head">
-      <div><div class="page-title">Hot plugins</div><div class="page-sub">drop-in JSON descriptors · applied live</div></div>
+      <div><div class="page-title">Hot plugins<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Extra protection rules loaded live from JSON descriptor files in the plugins directory. Edits here apply within about a second - no proxy restart. The built-in CVE plugins are managed under Config instead (Defense plugins).">?</span></div><div class="page-sub">drop-in JSON descriptors · applied live</div></div>
       <button class="btn btn-ghost btn-sm" id="reloadPlugins">Reload list</button>
     </div>
     <div class="grid2">
       <div class="card">
-        <div class="card-header"><div class="card-title">Descriptors</div><span class="muted" id="plugDirLabel">—</span></div>
+        <div class="card-header"><div class="card-title">Descriptors<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="JSON files in the plugins directory, one protection rule set per file. Click a file to edit it. A file with errors is skipped and the previous working rules stay live.">?</span></div><span class="muted" id="plugDirLabel">—</span></div>
         <div class="card-body">
           <div id="plist" class="muted">no descriptors</div>
           <p class="field-hint" style="margin-top:12px">Click a descriptor to edit it. Invalid descriptors are skipped; the last good chain stays live.</p>
         </div>
       </div>
       <div class="card">
-        <div class="card-header"><div class="card-title">Editor</div><span class="muted">name.json</span></div>
+        <div class="card-header"><div class="card-title">Editor<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Create or edit a descriptor file, then Save plugin to apply it live (about a second). Delete file removes it from the plugins directory.">?</span></div><span class="muted">name.json</span></div>
         <div class="card-body">
-          <div class="field"><label>File name</label><input id="pfile" placeholder="my-rule.json"></div>
-          <textarea id="pcontent" spellcheck="false" placeholder='{"name":"my-rule","type":"rules","rules":[{"field":"path","op":"contains","value":"/bad"}]}'></textarea>
+          <div class="field"><label>File name<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Descriptor file name ending in .json, saved inside the plugins directory. Example: my-rule.json.">?</span></label><input id="pfile" placeholder="my-rule.json"></div>
+          <span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Descriptor JSON: a name, a type (rules or external), and the match rules. See examples/ inside the plugins folder and the README Plugins section for the full format. Invalid JSON is refused with an error.">?</span><textarea id="pcontent" spellcheck="false" placeholder='{"name":"my-rule","type":"rules","rules":[{"field":"path","op":"contains","value":"/bad"}]}'></textarea>
           <div class="actions">
             <button class="btn btn-primary" id="saveP">Save plugin</button>
             <button class="btn btn-danger" id="delP">Delete file</button>
@@ -339,19 +345,19 @@ tr:last-child td{border-bottom:none}
   <!-- FLEET -->
   <section id="panel-fleet" class="panel">
     <div class="page-head">
-      <div><div class="page-title">Fleet</div><div class="page-sub">central master control</div></div>
+      <div><div class="page-title">Fleet<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Optional fleet management: connect this instance (agent) to a central master server that can push plugin updates to many proxies at once. Ignore this tab for a single standalone proxy.">?</span></div><div class="page-sub">central master control</div></div>
     </div>
     <div class="card">
-      <div class="card-header"><div class="card-title">Agent status</div><span class="badge" id="fleetBadge">off</span></div>
+      <div class="card-header"><div class="card-title">Agent status<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="This instance's connection state to the central master: URL, node identity, last successful sync, plugins the master applied, and the last error if any.">?</span></div><span class="badge" id="fleetBadge">off</span></div>
       <div class="card-body">
         <dl class="rows">
-          <dt>Master URL</dt><dd id="fMasterUrl">not configured</dd>
-          <dt>Node ID</dt><dd id="fNodeId">—</dd>
-          <dt>Node name</dt><dd id="fNodeName">—</dd>
-          <dt>Poll interval</dt><dd id="fPollVal">—</dd>
-          <dt>Last sync</dt><dd id="fLastSync">—</dd>
-          <dt>Applied plugins</dt><dd id="fApplied">—</dd>
-          <dt>Last error</dt><dd id="fMasterErr" class="err">—</dd>
+          <dt>Master URL<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="URL of the central master server, or not configured.">?</span></dt><dd id="fMasterUrl">not configured</dd>
+          <dt>Node ID<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="This instance's ID at the master. Auto-generated and kept if left blank in Config.">?</span></dt><dd id="fNodeId">—</dd>
+          <dt>Node name<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Friendly label for this instance shown in the master UI. Auto-generated if left blank.">?</span></dt><dd id="fNodeName">—</dd>
+          <dt>Poll interval<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="How often, in seconds, this instance asks the master for updates.">?</span></dt><dd id="fPollVal">—</dd>
+          <dt>Last sync<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Last time this instance successfully synced configuration/plugins with the master.">?</span></dt><dd id="fLastSync">—</dd>
+          <dt>Applied plugins<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Plugins the master has pushed and applied to this instance.">?</span></dt><dd id="fApplied">—</dd>
+          <dt>Last error<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Most recent master-link error, if any. A dash means healthy.">?</span></dt><dd id="fMasterErr" class="err">—</dd>
         </dl>
         <div class="actions">
           <button class="btn btn-primary" id="fleetSync">Sync now</button>
@@ -365,7 +371,7 @@ tr:last-child td{border-bottom:none}
   <!-- LOGS -->
   <section id="panel-logs" class="panel">
     <div class="page-head">
-      <div><div class="page-title">Logs</div><div class="page-sub">rolling buffer · 500 lines</div></div>
+      <div><div class="page-title">Logs<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="The proxy's own log output - starts, plugin block decisions, and errors - newest at the bottom. For a quick glance, the Dashboard has a Recent log card.">?</span></div><div class="page-sub">rolling buffer · 500 lines</div></div>
       <button class="btn btn-ghost btn-sm" id="refreshLogs">Refresh</button>
     </div>
     <div class="card"><div class="card-body"><pre id="logs" class="tall"></pre></div></div>
@@ -553,13 +559,22 @@ function buildConfig(){
   return cfg;
 }
 
+const PLUGIN_HELP={
+"cve-2026-114938":"Java4Shell: blocks the Base64 memory-corruption trigger (long run of A characters plus padding) in any header, query, path or body - including gzipped bodies - before it reaches a vulnerable Java app.",
+"cve-2026-125812":"WP Rocket RCE: blocks rocket_beacon requests to admin-ajax.php carrying exploit URLs - a .php destination, a foreign-host fonts.googleapis.com trick, or a .. traversal. Legitimate Google Fonts beacons pass.",
+"cve-2026-129448":"Apache Roller XML-RPC deserialization RCE: blocks ex:serializable extension payloads to /roller-services/xmlrpc, including prefix/character-reference evasions and ;jsessionid path forms.",
+"cve-2026-132165":"Drupal Fail2Install: blocks unauthenticated access to the Drupal core installer in every form Apache executes it (exact path, PATH_INFO, trailing dot, path parameters).",
+"cve-2026-136716":"Drupal installer follow-up CVE: same installer block as cve-2026-132165, registered under its own name.",
+"cve-2026-142748":"NemesIIS (ASP.NET): blocks the runtime-compilation exploit pattern and its encodings (double-encoding, %uXXXX, fullwidth look-alikes) in the request path and query.",
+"cve-2026-145705":"IIS2Bleed: blocks 8.3 short-name probes (WEB~1.CON and disguised forms) and multipart/inverted Range requests that trigger the http.sys over-read."
+};
 async function loadBuiltinPlugins(){
   const r=await j("GET","/api/plugins/builtin");const names=(r.json&&r.json.plugins)||[];
   const known={},selected={};names.forEach(function(n){known[n]=true});
   parsedPlugins.forEach(function(p){if(p&&p.name)selected[p.name]=true});
   unknownPlugins=parsedPlugins.filter(function(p){return p&&p.name&&!known[p.name]});
   $("builtinPlugins").innerHTML=names.length?names.map(function(n){
-    return '<label class="check"><input type="checkbox" value="'+esc(n)+'"'+(selected[n]?" checked":"")+"> "+esc(n)+"</label>";
+    return '<label class="check"><input type="checkbox" value="'+esc(n)+'"'+(selected[n]?" checked":"")+"> "+esc(n)+' <span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="'+esc(PLUGIN_HELP[n]||"Built-in protection plugin. When enabled it inspects every request before it reaches your app and blocks known attack shapes for its CVE.")+'">?</span></label>';
   }).join(""):'<span class="muted">none</span>';
 }
 
