@@ -164,6 +164,7 @@ tr:last-child td{border-bottom:none}
 .help-btn:hover,.help-btn:focus-visible{color:var(--bg);background:var(--accent);border-color:var(--accent);outline:none}
 .help-btn::after{content:attr(data-tip);position:absolute;left:-8px;bottom:calc(100% + 8px);width:252px;max-width:72vw;background:var(--bg-4);color:var(--fg);border:1px solid var(--border-2);padding:9px 11px;font-family:var(--sans);font-size:.72rem;font-weight:400;line-height:1.5;letter-spacing:0;text-transform:none;white-space:normal;text-align:left;opacity:0;transform:translateY(3px);pointer-events:none;transition:opacity var(--t),transform var(--t);z-index:9996;box-shadow:0 10px 28px rgba(0,0,0,.55)}
 .help-btn:hover::after,.help-btn:focus-visible::after{opacity:1;transform:translateY(0)}
+.stat span.help-btn{display:inline-flex;vertical-align:middle}
 </style></head><body>
 
 <header id="topnav">
