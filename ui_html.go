@@ -280,6 +280,7 @@ tr:last-child td{border-bottom:none}
           <div class="field"><label>Node name<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Friendly label for this instance in the master UI. Leave empty to auto-generate.">?</span></label><input id="fNodeName" placeholder="auto"></div>
           <div class="field"><label>Master token<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Shared secret between this instance and the master (16+ characters). Must match the master's token exactly.">?</span></label><input id="fMasterToken" type="password" placeholder="shared secret, 16+ chars"></div>
           <div class="field"><label>Poll interval (seconds)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="How often, in seconds, this instance asks the master for new configuration/plugins. Lower = faster updates, more traffic.">?</span></label><input id="fPoll" type="number" min="2" placeholder="10"></div>
+          <div class="field wide"><label>Plugin signing public key (<code>plugin_pubkey</code>)<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Ed25519 public key of the master, shown in the master's Go binaries tab. This instance only accepts master-built plugin executables signed by this key, and only runs them if the downloaded SHA-256 matches the signed manifest. Leave empty to refuse all master binaries (descriptor plugins still work). Never paste a private key here.">?</span></label><input id="fPluginPubkey" placeholder="base64 Ed25519 public key from the master console"></div>
         </div>
 
         <div class="sub">Security headers<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="HTTP response headers Chakravyuh adds to every response from your app - browser protections against clickjacking, content sniffing, and similar tricks. Pick a preset, adjust its value, or Remove rows you do not want.">?</span></div>
@@ -358,13 +359,16 @@ tr:last-child td{border-bottom:none}
           <dt>Poll interval<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="How often, in seconds, this instance asks the master for updates.">?</span></dt><dd id="fPollVal">—</dd>
           <dt>Last sync<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Last time this instance successfully synced configuration/plugins with the master.">?</span></dt><dd id="fLastSync">—</dd>
           <dt>Applied plugins<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Plugins the master has pushed and applied to this instance.">?</span></dt><dd id="fApplied">—</dd>
+          <dt>Signing key pinned<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="master.plugin_pubkey is set: this instance verifies master-signed plugin executables against the pinned Ed25519 key before installing or running anything. Without a key it refuses all master binaries.">?</span></dt><dd id="fPubkey">—</dd>
+          <dt>Hot binaries installed<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Standalone Go plugin executables the master built, this instance verified and installed under plugins_dir/bin. Removing a plugin at the master deletes its executable and descriptor here on the next poll.">?</span></dt><dd id="fInstalled">—</dd>
+          <dt>Build / install states<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Latest state per master binary plugin: building (with ETA), installed, rejected (bad signature or hash), rollback-blocked, or failed to build.">?</span></dt><dd id="fBuilds">—</dd>
           <dt>Last error<span class="help-btn" tabindex="0" role="img" aria-label="Help" data-tip="Most recent master-link error, if any. A dash means healthy.">?</span></dt><dd id="fMasterErr" class="err">—</dd>
         </dl>
         <div class="actions">
           <button class="btn btn-primary" id="fleetSync">Sync now</button>
           <button class="btn btn-secondary" id="fleetConfig">Configure</button>
         </div>
-        <p class="field-hint" style="margin-top:14px">Enable <code>master</code> in Config, point it at your master URL, and use the same token as the master server. The master can then add, delete, enable or disable plugins on this node. Plugin changes are written atomically and applied within a second. In management mode the link lives in the proxy process, so start the proxy to connect (sync is then shown here).</p>
+        <p class="field-hint" style="margin-top:14px">Enable <code>master</code> in Config, point it at your master URL, and use the same token as the master server. The master can then add, delete, enable or disable plugins on this node. Plugin changes are written atomically and applied within a second. In management mode the link lives in the proxy process, so start the proxy to connect (sync is then shown here). For master-built Go binaries, also set <code>master.plugin_pubkey</code> (Config tab) to the public key shown in the master's Go binaries tab; this node reports its OS/arch, the master cross-compiles, signs and delivers the executables, and this node verifies signature and hash before running them.</p>
       </div>
     </div>
   </section>
@@ -474,6 +478,13 @@ async function refresh(){
   $("dashMasterErr").className=err?"err":"muted";
   $("fMasterErr").textContent=err||"—";
   $("fMasterErr").className=err?"err":"muted";
+  $("fPubkey").textContent=s.master_plugin_key_pinned?"yes":"no — binaries refused";
+  const inst=s.master_installed||{};
+  const instHTML=Object.keys(inst).sort().map(function(n){return '<span class="chip">'+esc(n)+" "+esc(inst[n])+"</span>"}).join("");
+  $("fInstalled").innerHTML=instHTML||'<span class="muted">none</span>';
+  const builds=s.master_builds||{},berrs=s.master_build_errors||{};
+  const bKeys=Object.keys(builds).sort();
+  $("fBuilds").innerHTML=bKeys.length?bKeys.map(function(n){return '<span class="chip">'+esc(n)+": "+esc(builds[n])+(berrs[n]?' <span class="err">'+esc(berrs[n])+"</span>":"")+"</span>"}).join(""):'<span class="muted">none</span>';
 }
 
 async function refreshLogs(){
@@ -512,6 +523,7 @@ function fillForm(cfg){
   $("fMasterEnabled").checked=!!m.enabled;$("fMasterURL").value=m.url||"";
   $("fMasterToken").value=m.token||"";$("fNodeID").value=m.node_id||"";$("fNodeName").value=m.node_name||"";
   $("fPoll").value=m.poll_interval_sec||"";
+  $("fPluginPubkey").value=m.plugin_pubkey||"";
   $("hdrRows").innerHTML="";Object.keys(h).forEach(function(k){addHeaderRow(k,h[k])});
   parsedPlugins=Array.isArray(cfg.plugins)?cfg.plugins:[];
 }
@@ -556,6 +568,7 @@ function buildConfig(){
   const nid=$("fNodeID").value.trim();if(nid)m.node_id=nid;
   const nname=$("fNodeName").value.trim();if(nname)m.node_name=nname;
   const poll=num("fPoll");if(poll)m.poll_interval_sec=poll;
+  const pk=$("fPluginPubkey").value.trim();if(pk)m.plugin_pubkey=pk;
   cfg.master=m;
   return cfg;
 }

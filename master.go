@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,13 +44,16 @@ type masterCommand struct {
 }
 
 type masterNode struct {
-	ID       string          `json:"id"`
-	Name     string          `json:"name"`
-	Version  string          `json:"version"`
-	Addr     string          `json:"addr"`
-	LastSeen time.Time       `json:"last_seen"`
-	Applied  []string        `json:"applied"`
-	Commands []masterCommand `json:"-"`
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Version   string            `json:"version"`
+	Addr      string            `json:"addr"`
+	OS        string            `json:"os,omitempty"`
+	Arch      string            `json:"arch,omitempty"`
+	LastSeen  time.Time         `json:"last_seen"`
+	Applied   []string          `json:"applied"`
+	Installed map[string]string `json:"installed,omitempty"`
+	Commands  []masterCommand   `json:"-"`
 }
 
 type masterPlugin struct {
@@ -66,6 +71,7 @@ type masterState struct {
 	plugins  map[string]*masterPlugin
 	activity *logRing
 	started  time.Time
+	binaries *masterBinaryManager
 }
 
 func newMasterState(dir string) *masterState {
@@ -227,8 +233,10 @@ func (m *masterState) handler() http.Handler {
 	agentMux := http.NewServeMux()
 	agentMux.HandleFunc("/api/master/sync", m.handleSync)
 	agentMux.HandleFunc("/api/master/register", m.handleRegister)
+	agentMux.HandleFunc("/api/master/artifact/", m.handleArtifact)
 	mux.Handle("/api/master/sync", masterAuth(true, agentMux))
 	mux.Handle("/api/master/register", masterAuth(true, agentMux))
+	mux.Handle("/api/master/artifact/", masterAuth(true, agentMux))
 
 	ui := http.NewServeMux()
 	ui.HandleFunc("/api/master/status", m.handleStatus)
@@ -237,12 +245,16 @@ func (m *masterState) handler() http.Handler {
 	ui.HandleFunc("/api/master/plugins/", m.handlePluginAction)
 	ui.HandleFunc("/api/master/nodes/", m.handleNodeAction)
 	ui.HandleFunc("/api/master/logs", m.handleLogs)
+	ui.HandleFunc("/api/master/binaries", m.handleBinaries)
+	ui.HandleFunc("/api/master/binaries/", m.handleBinaryAction)
 	mux.Handle("/api/master/status", masterAuth(false, ui))
 	mux.Handle("/api/master/nodes", masterAuth(false, ui))
 	mux.Handle("/api/master/plugins", masterAuth(false, ui))
 	mux.Handle("/api/master/plugins/", masterAuth(false, ui))
 	mux.Handle("/api/master/nodes/", masterAuth(false, ui))
 	mux.Handle("/api/master/logs", masterAuth(false, ui))
+	mux.Handle("/api/master/binaries", masterAuth(false, ui))
+	mux.Handle("/api/master/binaries/", masterAuth(false, ui))
 
 	return uiSecurityHeaders(mux)
 }
@@ -272,7 +284,12 @@ type agentReport struct {
 	Name    string   `json:"name"`
 	Version string   `json:"version"`
 	Addr    string   `json:"addr"`
+	OS      string   `json:"os,omitempty"`
+	Arch    string   `json:"arch,omitempty"`
 	Applied []string `json:"applied"`
+	// Installed maps binary plugin name -> installed version so the master
+	// console can show real rollout state, not just intent.
+	Installed map[string]string `json:"installed,omitempty"`
 }
 
 // validNodeID keeps ids safe for API paths and UI rendering.
@@ -292,9 +309,11 @@ func validNodeID(id string) bool {
 }
 
 type masterSyncResponse struct {
-	Plugins    []masterPlugin  `json:"plugins"`
-	Commands   []masterCommand `json:"commands"`
-	ServerTime string          `json:"server_time"`
+	Plugins    []masterPlugin      `json:"plugins"`
+	Commands   []masterCommand     `json:"commands"`
+	Binaries   []binarySpec        `json:"binaries,omitempty"`
+	Builds     []binaryBuildStatus `json:"builds,omitempty"`
+	ServerTime string              `json:"server_time"`
 }
 
 func (m *masterState) handleSync(w http.ResponseWriter, r *http.Request) {
@@ -335,10 +354,165 @@ func (m *masterState) handleSync(w http.ResponseWriter, r *http.Request) {
 		m.save()
 	}
 
+	var specs []binarySpec
+	var builds []binaryBuildStatus
+	if m.binaries != nil {
+		specs, builds = m.binaries.sync(rep.ID, rep.OS, rep.Arch)
+	}
+
 	writeJSON(w, http.StatusOK, masterSyncResponse{
-		Plugins: desired, Commands: cmds,
+		Plugins: desired, Commands: cmds, Binaries: specs, Builds: builds,
 		ServerTime: time.Now().UTC().Format(time.RFC3339),
 	})
+}
+
+// handleArtifact serves a signed, hash-verified plugin executable to an
+// authenticated agent. The path is name/version/os/arch; the file comes from
+// the master's own store, never from a request-supplied path.
+func (m *masterState) handleArtifact(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if m.binaries == nil {
+		writeErr(w, http.StatusNotFound, "binary plugins are not enabled on this master")
+		return
+	}
+	nodeID := r.Header.Get("X-Chakravyuh-Node")
+	if !validNodeID(nodeID) {
+		writeErr(w, http.StatusBadRequest, "missing X-Chakravyuh-Node")
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/api/master/artifact/")
+	parts := strings.Split(rest, "/")
+	if len(parts) != 4 {
+		writeErr(w, http.StatusNotFound, "want /api/master/artifact/<name>/<version>/<os>/<arch>")
+		return
+	}
+	name, ver, osName, arch := parts[0], parts[1], parts[2], parts[3]
+	if !validPluginName(name) || !validVersion(ver) || !validPlatform(osName, arch) {
+		writeErr(w, http.StatusBadRequest, "invalid artifact coordinates")
+		return
+	}
+	art, ok := m.binaries.artifact(name, ver, osName, arch, nodeID)
+	if !ok {
+		writeErr(w, http.StatusNotFound, "artifact not built or not assigned to this node")
+		return
+	}
+	f, err := os.Open(art.Path)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "artifact unavailable")
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		writeErr(w, http.StatusInternalServerError, "artifact unavailable")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", "attachment; filename=\""+art.Man.Entrypoint+"\"")
+	w.Header().Set("X-Chakravyuh-SHA256", art.Man.SHA256)
+	w.Header().Set("X-Chakravyuh-Generation", strconv.FormatInt(art.Man.Generation, 10))
+	w.Header().Set("Cache-Control", "no-store")
+	http.ServeContent(w, r, art.Man.Entrypoint, info.ModTime(), f)
+}
+
+func (m *masterState) handleBinaries(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if m.binaries == nil {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"enabled": false})
+		return
+	}
+	fingerprint, pubkey, sourceHash := m.binaries.fingerprintInfo()
+	osName, arch := defaultBuildPlatform()
+
+	m.mu.Lock()
+	nodePlatforms := map[string][]string{}
+	for _, n := range m.nodes {
+		if n.OS != "" && n.Arch != "" {
+			key := n.OS + "/" + n.Arch
+			nodePlatforms[key] = append(nodePlatforms[key], n.ID)
+		}
+	}
+	m.mu.Unlock()
+	platforms := make([]string, 0, len(nodePlatforms))
+	for p := range nodePlatforms {
+		platforms = append(platforms, p)
+	}
+	sort.Strings(platforms)
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"enabled":      true,
+		"fingerprint":  fingerprint,
+		"pubkey":       pubkey,
+		"source_hash":  sourceHash,
+		"host_os":      osName,
+		"host_arch":    arch,
+		"platforms":    platforms,
+		"plugins":      m.binaries.snapshot(osName, arch),
+		"go_available": m.binaries.goAvailable(),
+	})
+}
+
+func (m *masterState) handleBinaryAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if m.binaries == nil {
+		writeErr(w, http.StatusNotFound, "binary plugins are not enabled on this master")
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/api/master/binaries/")
+	parts := strings.Split(rest, "/")
+	if len(parts) != 2 || !validPluginName(parts[0]) {
+		writeErr(w, http.StatusBadRequest, "want /api/master/binaries/<name>/<action>")
+		return
+	}
+	name, action := parts[0], parts[1]
+	var err error
+	switch action {
+	case "enable":
+		err = m.binaries.setEnabled(name, true)
+	case "disable":
+		err = m.binaries.setEnabled(name, false)
+	case "remove":
+		err = m.binaries.removePlugin(name)
+	case "add":
+		err = m.binaries.addBack(name)
+	case "targets":
+		var body struct {
+			Nodes []string `json:"nodes"`
+		}
+		if derr := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); derr != nil {
+			writeErr(w, http.StatusBadRequest, "bad request: "+derr.Error())
+			return
+		}
+		err = m.binaries.setTargets(name, body.Nodes)
+	case "build":
+		entry, ok := m.binaries.catalogEntry(name)
+		if !ok {
+			writeErr(w, http.StatusNotFound, "unknown plugin")
+			return
+		}
+		osName, arch := defaultBuildPlatform()
+		st := m.binaries.requestBuild(name, entry.Version, osName, arch)
+		writeJSON(w, http.StatusOK, st)
+		return
+	default:
+		writeErr(w, http.StatusBadRequest, "unknown action")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	m.logf("binary plugin %q: %s", name, action)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func pluginTargetsNode(p *masterPlugin, nodeID string) bool {
@@ -374,8 +548,17 @@ func (m *masterState) touchNode(rep *agentReport, r *http.Request) (*masterNode,
 	} else if ip != "" {
 		n.Addr = ip
 	}
+	if rep.OS != "" {
+		n.OS = rep.OS
+	}
+	if rep.Arch != "" {
+		n.Arch = rep.Arch
+	}
 	if rep.Applied != nil {
 		n.Applied = rep.Applied
+	}
+	if rep.Installed != nil {
+		n.Installed = rep.Installed
 	}
 	// First registration is worth a log line; heartbeats are not.
 	if !ok {
@@ -421,6 +604,7 @@ func (m *masterState) handleNodes(w http.ResponseWriter, r *http.Request) {
 	for _, n := range m.nodes {
 		nodes = append(nodes, map[string]interface{}{
 			"id": n.ID, "name": n.Name, "version": n.Version, "addr": n.Addr,
+			"os": n.OS, "arch": n.Arch, "installed": n.Installed,
 			"online": nodeOnline(n), "last_seen": n.LastSeen.Format(time.RFC3339),
 			"applied": n.Applied,
 			"pending": len(n.Commands),
@@ -633,6 +817,11 @@ func runMaster(opts cliOptions) {
 	if err := ms.load(); err != nil {
 		log.Fatalf("❌ loading master library: %v", err)
 	}
+	binMgr, err := newMasterBinaryManager(dir, opts)
+	if err != nil {
+		log.Fatalf("❌ preparing plugin binary store: %v", err)
+	}
+	ms.binaries = binMgr
 	masterBindAddr = bind
 
 	srv := &http.Server{
@@ -644,6 +833,12 @@ func runMaster(opts cliOptions) {
 	}
 	fmt.Printf("🛡️  Chakravyuh master: http://%s\n", bind)
 	fmt.Printf("   plugin library: %s (%d plugins, %d known nodes)\n", dir, len(ms.plugins), len(ms.nodes))
+	fingerprint, pubkey, _ := binMgr.fingerprintInfo()
+	fmt.Printf("   Go plugin binaries: %d bundled, signing key fingerprint %s\n", len(binMgr.order), fingerprint)
+	fmt.Printf("   pin this on agents:  \"plugin_pubkey\": %q\n", pubkey)
+	if !binMgr.goAvailable() {
+		fmt.Println("   ⚠️  no Go toolchain found: agents will report build failures until `go` is installed here")
+	}
 	fmt.Println("   agents: point master.url at this address and use the same master token")
 
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -654,11 +849,14 @@ func runMaster(opts cliOptions) {
 // --- agent side ---
 
 type agentMasterStatus struct {
-	mu       sync.Mutex
-	lastSync time.Time
-	lastErr  string
-	applied  []string
-	files    []string
+	mu          sync.Mutex
+	lastSync    time.Time
+	lastErr     string
+	applied     []string
+	files       []string
+	builds      map[string]string
+	buildErrors map[string]string
+	installed   map[string]string
 }
 
 var (
@@ -717,13 +915,26 @@ func agentStatusMap() map[string]interface{} {
 	agentState.mu.Lock()
 	defer agentState.mu.Unlock()
 	out := map[string]interface{}{
-		"master_enabled":    m.Enabled,
-		"master_url":        m.URL,
-		"master_node_id":    m.NodeID,
-		"master_node_name":  m.NodeName,
-		"master_poll_sec":   m.PollIntervalSec,
-		"master_applied":    agentState.applied,
-		"master_last_error": agentState.lastErr,
+		"master_enabled":           m.Enabled,
+		"master_url":               m.URL,
+		"master_node_id":           m.NodeID,
+		"master_node_name":         m.NodeName,
+		"master_poll_sec":          m.PollIntervalSec,
+		"master_applied":           agentState.applied,
+		"master_last_error":        agentState.lastErr,
+		"master_builds":            agentState.builds,
+		"master_build_errors":      agentState.buildErrors,
+		"master_installed":         agentState.installed,
+		"master_plugin_key_pinned": strings.TrimSpace(m.PluginPubkey) != "",
+	}
+	if out["master_builds"] == nil {
+		out["master_builds"] = map[string]string{}
+	}
+	if out["master_build_errors"] == nil {
+		out["master_build_errors"] = map[string]string{}
+	}
+	if out["master_installed"] == nil {
+		out["master_installed"] = map[string]string{}
 	}
 	if !agentState.lastSync.IsZero() {
 		out["master_last_sync"] = agentState.lastSync.Format(time.RFC3339)
@@ -743,12 +954,17 @@ func syncMasterOnce() error {
 
 	agentState.mu.Lock()
 	applied := append([]string{}, agentState.applied...)
+	installed := map[string]string{}
+	for k, v := range agentState.installed {
+		installed[k] = v
+	}
 	agentState.mu.Unlock()
 
 	rep := agentReport{
 		ID: config.Master.NodeID, Name: config.Master.NodeName,
 		Version: version, Addr: fmt.Sprintf(":%d", config.Server.PublicPort),
-		Applied: applied,
+		OS: runtime.GOOS, Arch: runtime.GOARCH,
+		Applied: applied, Installed: installed,
 	}
 	body, _ := json.Marshal(rep)
 	endpoint := strings.TrimSuffix(config.Master.URL, "/") + "/api/master/sync"
@@ -776,6 +992,9 @@ func syncMasterOnce() error {
 		return recordAgentError(err)
 	}
 	if err := applyMasterPlugins(out.Plugins); err != nil {
+		return recordAgentError(err)
+	}
+	if err := applyMasterBinaries(out.Binaries, out.Builds); err != nil {
 		return recordAgentError(err)
 	}
 	for _, c := range out.Commands {

@@ -68,6 +68,9 @@ type MasterConfig struct {
 	NodeID          string `json:"node_id"`           // stable id; auto-derived when empty
 	NodeName        string `json:"node_name"`         // friendly name shown in the UI
 	PollIntervalSec int    `json:"poll_interval_sec"` // default 10
+	// PluginPubkey pins the Ed25519 key that signs hot plugin manifests and
+	// executables. Without it the agent refuses master-supplied binaries.
+	PluginPubkey string `json:"plugin_pubkey"`
 }
 
 var config Config

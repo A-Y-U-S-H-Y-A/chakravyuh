@@ -100,6 +100,7 @@ code{font-family:var(--mono);font-size:.92em;color:var(--fg)}
   <div class="nav-tabs">
     <button class="nav-tab active" data-panel="fleet">Fleet</button>
     <button class="nav-tab" data-panel="library">Plugin library</button>
+    <button class="nav-tab" data-panel="binaries">Go binaries</button>
     <button class="nav-tab" data-panel="activity">Activity</button>
   </div>
   <div class="nav-right">
@@ -120,8 +121,8 @@ code{font-family:var(--mono);font-size:.92em;color:var(--fg)}
     <div class="card">
       <div class="card-header"><div class="card-title">Connected nodes</div><span class="muted">agents poll every 10s (default)</span></div>
       <div class="card-body">
-        <table><thead><tr><th>Node</th><th>ID</th><th>Version</th><th>Address</th><th>Status</th><th>Applied</th><th></th></tr></thead>
-        <tbody id="nodesBody"><tr><td colspan="7" class="muted">no nodes connected yet</td></tr></tbody></table>
+        <table><thead><tr><th>Node</th><th>ID</th><th>Version</th><th>Address</th><th>Platform</th><th>Status</th><th>Applied</th><th>Hot binaries</th><th></th></tr></thead>
+        <tbody id="nodesBody"><tr><td colspan="9" class="muted">no nodes connected yet</td></tr></tbody></table>
       </div>
     </div>
     <div class="card">
@@ -132,9 +133,10 @@ code{font-family:var(--mono);font-size:.92em;color:var(--fg)}
   "enabled": true,
   "url": "http://THIS-MASTER:9090",
   "token": "the-same-16+-char-secret",
-  "node_name": "edge-01"
+  "node_name": "edge-01",
+  "plugin_pubkey": "PASTE-THE-SIGNING-PUBLIC-KEY-BELOW"
 }</pre>
-        <p class="muted" style="line-height:1.8;margin-top:10px">Use HTTPS whenever the master is not on loopback. Plugins saved here are pushed to every selected node on its next poll.</p>
+        <p class="muted" style="line-height:1.8;margin-top:10px">Use HTTPS whenever the master is not on loopback. Plugins saved here are pushed to every selected node on its next poll. Go binaries (next tab) additionally require that <code>plugin_pubkey</code> — copy it from the Go binaries tab into each agent's config. Without it, agents refuse master-supplied executables.</p>
       </div>
     </div>
   </section>
@@ -162,6 +164,27 @@ code{font-family:var(--mono);font-size:.92em;color:var(--fg)}
             <button class="btn btn-ghost" id="clearP">Clear</button>
           </div>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="panel-binaries" class="panel">
+    <div class="page-head"><div><div class="page-title">Go binaries</div><div class="page-sub">built &amp; signed here · delivered on demand</div></div><button class="btn btn-ghost btn-sm" id="refreshBin">Refresh</button></div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">Signing key</div><span class="muted" id="binHost">—</span></div>
+      <div class="card-body">
+        <p class="muted" style="line-height:1.8">Every executable this master builds is signed with this key. Pin the public key (only) in each agent's <code>master.plugin_pubkey</code>. Agents verify the signature and SHA-256 before running anything — a spoofed master or a tampered download is rejected.</p>
+        <div class="field" style="margin-top:10px"><label>Public key (pin on agents)</label><input id="binPubkey" readonly></div>
+        <div class="field"><label>Fingerprint (SHA-256 of public key)</label><input id="binFingerprint" readonly></div>
+        <p class="muted" id="binGoWarn" style="line-height:1.8"></p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">Bundled plugins</div><span class="muted">builds start when an agent asks · status shows this host's platform</span></div>
+      <div class="card-body">
+        <table><thead><tr><th>Plugin</th><th>Version</th><th>Status</th><th>Built platforms</th><th>Targets</th><th></th></tr></thead>
+        <tbody id="binBody"><tr><td colspan="6" class="muted">loading…</td></tr></tbody></table>
+        <p class="muted" style="line-height:1.8;margin-top:10px">Removing a plugin deletes its built executables here and, on their next poll, the executable, descriptor and state on every agent. Disabling does the same but keeps the catalog entry so it can be re-enabled.</p>
       </div>
     </div>
   </section>
@@ -203,10 +226,63 @@ async function refresh(){
   const nodes=n.nodes||[];
   $("nodesBody").innerHTML=nodes.length?nodes.map(function(x){
     const online=!!x.online;
-    return "<tr><td>"+esc(x.name||x.id)+"</td><td>"+esc(x.id)+"</td><td>"+esc(x.version||"—")+"</td><td>"+esc(x.addr||"—")+"</td><td><span class='badge "+(online?"ok":"bad")+"'>"+(online?"online":"offline")+"</span></td><td>"+((x.applied||[]).length?((x.applied||[]).map(function(a){return "<span class='chip'>"+esc(a)+"</span>"}).join("")):"<span class='muted'>none</span>")+"</td><td><button class='btn btn-ghost btn-sm' data-cmd='"+esc(x.id)+"'>Reload</button></td></tr>";
-  }).join(""):"<tr><td colspan='7' class='muted'>no nodes connected yet</td></tr>";
+    const inst=x.installed||{};const instNames=Object.keys(inst).sort();
+    return "<tr><td>"+esc(x.name||x.id)+"</td><td>"+esc(x.id)+"</td><td>"+esc(x.version||"—")+"</td><td>"+esc(x.addr||"—")+"</td><td>"+esc(x.os||"—")+"/"+esc(x.arch||"—")+"</td><td><span class='badge "+(online?"ok":"bad")+"'>"+(online?"online":"offline")+"</span></td><td>"+((x.applied||[]).length?((x.applied||[]).map(function(a){return "<span class='chip'>"+esc(a)+"</span>"}).join("")):"<span class='muted'>none</span>")+"</td><td>"+(instNames.length?instNames.map(function(n){return "<span class='chip'>"+esc(n)+" "+esc(inst[n])+"</span>"}).join(""):"<span class='muted'>none</span>")+"</td><td><button class='btn btn-ghost btn-sm' data-cmd='"+esc(x.id)+"'>Reload</button></td></tr>";
+  }).join(""):"<tr><td colspan='9' class='muted'>no nodes connected yet</td></tr>";
   await loadLibrary();
+  await loadBinaries();
 }
+let binPlugins=[];
+function binStatusCell(p){
+  let label=p.status||"idle",cls="";
+  if(label==="ready"){cls="ok"}
+  else if(label==="building"){label="building"+(p.eta_sec?" (~"+p.eta_sec+"s)":"")}
+  else if(label==="failed"){cls="bad";label="failed"+(p.retry_after_sec?" (retry in "+p.retry_after_sec+"s)":"")}
+  else if(label==="removed"){cls="bad"}
+  const err=p.error?'<div class="muted" title="'+esc(p.error)+'">'+esc(p.error)+"</div>":"";
+  const size=p.size?"<div class='muted'>"+p.size+" bytes · g"+p.generation+"</div>":"";
+  return "<span class='badge "+cls+"'>"+esc(label)+"</span>"+size+err;
+}
+async function loadBinaries(){
+  const r=await api("GET","/api/master/binaries");
+  const d=r.json;
+  if(!d.enabled){$("binBody").innerHTML="<tr><td colspan='6' class='muted'>binary plugins unavailable</td></tr>";return}
+  $("binPubkey").value=d.pubkey||"";
+  $("binFingerprint").value=d.fingerprint||"";
+  $("binHost").textContent="host "+(d.host_os||"")+"/"+(d.host_arch||"")+" · source "+String(d.source_hash||"").slice(0,12);
+  $("binGoWarn").textContent=d.go_available?"":"No Go toolchain found on this master host — builds will fail until the go binary is installed here.";
+  $("binGoWarn").style.color=d.go_available?"":"var(--red)";
+  binPlugins=d.plugins||[];
+  $("binBody").innerHTML=binPlugins.length?binPlugins.map(function(p){
+    const where=(p.platforms||[]).map(function(x){return "<span class='chip'>"+esc(x)+"</span>"}).join("")||"<span class='muted'>not built</span>";
+    const targets=((p.nodes||["*"]).map(function(n){return "<span class='chip'>"+esc(n)+"</span>"}).join(""));
+    let acts="";
+    if(p.status==="removed"){
+      acts="<button class='btn btn-ghost btn-sm' data-bin='add' data-name='"+esc(p.name)+"'>Add back</button>";
+    }else{
+      acts="<button class='btn btn-ghost btn-sm' data-bin='build' data-name='"+esc(p.name)+"'>Build</button> <button class='btn btn-ghost btn-sm' data-bin='toggle' data-name='"+esc(p.name)+"'>"+(p.enabled?"Disable":"Enable")+"</button> <button class='btn btn-ghost btn-sm' data-bin='targets' data-name='"+esc(p.name)+"'>Targets</button> <button class='btn btn-danger btn-sm' data-bin='remove' data-name='"+esc(p.name)+"'>Remove</button>";
+    }
+    return "<tr><td><b>"+esc(p.name)+"</b><div class='muted'>"+esc(p.description||"")+"</div></td><td>"+esc(p.version||"—")+"</td><td>"+binStatusCell(p)+"</td><td>"+where+"</td><td>"+targets+"</td><td>"+acts+"</td></tr>";
+  }).join(""):"<tr><td colspan='6' class='muted'>no bundled plugins</td></tr>";
+}
+$("binBody").addEventListener("click",async function(e){
+  const b=e.target.closest("[data-bin]");if(!b)return;
+  const name=b.getAttribute("data-name"),act=b.getAttribute("data-bin");
+  if(act==="remove"&&!confirm("Remove "+name+"? Its built executables are deleted here and on every agent at next poll."))return;
+  if(act==="build"){const r=await api("POST","/api/master/binaries/"+encodeURIComponent(name)+"/build");toast(r.r.ok?("Build "+(r.json.status||"started")):"Error: "+(r.json.error||""),r.r.ok?"success":"error");refresh();return}
+  let body={};
+  if(act==="targets"){
+    const cur=binPlugins.find(function(x){return x.name===name});
+    const ans=prompt("Target node IDs for "+name+" (* = all)",((cur&&cur.nodes)||["*"]).join(", "));
+    if(ans===null)return;
+    body={nodes:ans.split(",").map(function(x){return x.trim()}).filter(Boolean)};
+  }
+  const apiAct=act==="toggle"?((binPlugins.find(function(x){return x.name===name})||{}).enabled?"disable":"enable"):act;
+  const r=await api("POST","/api/master/binaries/"+encodeURIComponent(name)+"/"+apiAct,body);
+  toast(r.r.ok?"Updated":"Error: "+(r.json.error||""),r.r.ok?"success":"error");
+  if(r.r.ok)refresh();
+});
+$("refreshBin").onclick=loadBinaries;
 async function loadLibrary(){
   const r=await api("GET","/api/master/plugins");library=r.json.plugins||[];
   $("libCount").textContent=library.length+" plugins";

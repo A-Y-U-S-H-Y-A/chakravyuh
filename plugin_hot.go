@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -71,6 +72,7 @@ type pluginDescriptor struct {
 	Env           map[string]string `json:"env,omitempty"`
 	URL           string            `json:"url,omitempty"`
 	Port          int               `json:"port,omitempty"`
+	AddrFile      string            `json:"addr_file,omitempty"` // read the bound address from here when port is 0
 	Endpoint      string            `json:"endpoint,omitempty"`
 	TimeoutMs     int               `json:"timeout_ms,omitempty"`
 	MaxConcurrent int               `json:"max_concurrent,omitempty"`
@@ -552,6 +554,9 @@ func validatePluginCommand(command string) error {
 	if cfg.AllowArbitraryPluginCommands {
 		return nil
 	}
+	if isInstalledPluginCommand(command) {
+		return nil
+	}
 	base := strings.TrimSuffix(filepath.Base(command), ".exe")
 	base = strings.ToLower(base)
 	if allowedPluginExecutables[base] {
@@ -563,6 +568,57 @@ func validatePluginCommand(command string) error {
 		}
 	}
 	return fmt.Errorf("plugin command %q is not allowed (add it to server.allowed_plugin_commands or set server.allow_arbitrary_plugin_commands)", command)
+}
+
+// isInstalledPluginCommand accepts only executables the master agent itself
+// installed under <plugins_dir>/bin. That lets signed hot binaries run without
+// opening the allowlist to arbitrary absolute paths a descriptor could name.
+func isInstalledPluginCommand(command string) bool {
+	if !filepath.IsAbs(command) {
+		return false
+	}
+	dir := effectivePluginsDir()
+	binDir, err := filepath.Abs(filepath.Join(dir, "bin"))
+	if err != nil {
+		return false
+	}
+	target, err := filepath.Abs(command)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(binDir, target)
+	if err != nil || rel == "." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || rel == ".." {
+		return false
+	}
+	info, err := os.Lstat(target)
+	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	return true
+}
+
+// effectivePluginsDir resolves plugins_dir the way the running proxy will:
+// the loaded global config first, then the config file on disk (UI mode).
+func effectivePluginsDir() string {
+	if config.PluginsDir != "" {
+		return config.PluginsDir
+	}
+	path := activeConfigPath
+	if path == "" {
+		path = uiOpts.uiConfigPath
+	}
+	if path == "" {
+		path = "chakravyuh.json"
+	}
+	if data, err := os.ReadFile(path); err == nil {
+		var mini struct {
+			PluginsDir string `json:"plugins_dir"`
+		}
+		if json.Unmarshal(data, &mini) == nil && mini.PluginsDir != "" {
+			return mini.PluginsDir
+		}
+	}
+	return "plugins"
 }
 
 // currentServerConfig returns the loaded server settings. In UI management
@@ -860,11 +916,13 @@ func (rt *pluginRuntime) buildPlugin(d pluginDescriptor, desired map[string]stri
 		if baseURL == "" && d.Port != 0 {
 			baseURL = fmt.Sprintf("http://127.0.0.1:%d", d.Port)
 		}
-		if baseURL == "" {
-			return nil, false, fmt.Errorf("external plugin needs url or port")
+		if baseURL == "" && d.AddrFile == "" {
+			return nil, false, fmt.Errorf("external plugin needs url, port, or addr_file")
 		}
-		if err := validatePluginURL(baseURL); err != nil {
-			return nil, false, err
+		if baseURL != "" {
+			if err := validatePluginURL(baseURL); err != nil {
+				return nil, false, err
+			}
 		}
 		if err := validatePluginCommand(d.Command); err != nil {
 			return nil, false, err
@@ -905,6 +963,9 @@ func (rt *pluginRuntime) buildPlugin(d pluginDescriptor, desired map[string]stri
 		if d.Command != "" {
 			sig := desired[d.Name]
 			if proc, ok := rt.procs[d.Name]; !ok || proc.sig != sig {
+				if d.AddrFile != "" {
+					_ = os.Remove(d.AddrFile)
+				}
 				proc, err := startManagedProc(d, sig)
 				if err != nil {
 					log.Printf("hot plugins: %q: starting %q: %v — plugin excluded this reload", d.Name, d.Command, err)
@@ -913,13 +974,82 @@ func (rt *pluginRuntime) buildPlugin(d pluginDescriptor, desired map[string]stri
 				rt.procs[d.Name] = proc
 				// Don't swap the chain until the program accepts
 				// connections; the previous chain serves meanwhile.
-				waitExternalReady(d.Port)
+				if d.AddrFile != "" {
+					addr, err := waitExternalAddr(d.AddrFile, 5*time.Second)
+					if err != nil {
+						proc.stop()
+						delete(rt.procs, d.Name)
+						log.Printf("hot plugins: %q: %v — plugin excluded this reload", d.Name, err)
+						return nil, true, nil
+					}
+					baseURL = "http://" + addr
+					if err := validatePluginURL(baseURL); err != nil {
+						proc.stop()
+						delete(rt.procs, d.Name)
+						return nil, false, err
+					}
+				} else {
+					waitExternalReady(d.Port)
+				}
+			} else if d.AddrFile != "" && baseURL == "" {
+				// Process is already running; recover its address.
+				addr, err := readExternalAddr(d.AddrFile)
+				if err != nil {
+					return nil, true, nil
+				}
+				baseURL = "http://" + addr
 			}
 		}
+		if baseURL == "" {
+			return nil, false, fmt.Errorf("external plugin has no reachable address")
+		}
+		ep.baseURL = baseURL
 		return ep, false, nil
 	default:
 		return nil, false, fmt.Errorf("invalid type %q (want rules|external)", d.Type)
 	}
+}
+
+// waitExternalAddr polls for the address file a plugin writes after binding
+// 127.0.0.1:0, then checks the port. Avoids fixed-port collisions between many
+// hot plugins.
+func waitExternalAddr(path string, timeout time.Duration) (string, error) {
+	deadline := time.Now().Add(timeout)
+	var lastErr error = fmt.Errorf("address file %s not written", path)
+	for time.Now().Before(deadline) {
+		addr, err := readExternalAddr(path)
+		if err == nil {
+			conn, derr := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+			if derr == nil {
+				conn.Close()
+				return addr, nil
+			}
+			lastErr = derr
+		} else {
+			lastErr = err
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return "", fmt.Errorf("plugin address not available after %s: %v", timeout, lastErr)
+}
+
+func readExternalAddr(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	addr := strings.TrimSpace(string(data))
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "", fmt.Errorf("bad address %q in %s", addr, path)
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return "", fmt.Errorf("plugin bound non-loopback address %q", addr)
+	}
+	if _, err := strconv.Atoi(port); err != nil {
+		return "", fmt.Errorf("bad port in %q", addr)
+	}
+	return addr, nil
 }
 
 // waitExternalReady polls the plugin's port for up to 3s. Best effort.

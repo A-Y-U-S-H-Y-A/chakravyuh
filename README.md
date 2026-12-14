@@ -223,6 +223,7 @@ Header name → value. Values are validated to reject CRLF injection. These over
 | `node_id` | auto | Stable node identity. |
 | `node_name` | auto | Friendly name in the master UI. |
 | `poll_interval_sec` | `10` | How often the node fetches plugin changes (minimum 2). |
+| `plugin_pubkey` | `""` | Ed25519 **public** key pinning the master that signs Go plugin binaries (base64 or hex). Shown in the master console's Go binaries tab. Without it the node refuses every master-supplied executable; descriptor plugins still work. |
 
 ---
 
@@ -233,7 +234,7 @@ The dashboard follows a monochrome, terminal-inspired design and works offline:
 - **Dashboard** — state, uptime, PID, loaded plugins, last exit, master link, rolling log.
 - **Config** — server, TLS, plugin hardening, headers, built-in defenses, master connection, raw JSON.
 - **Plugins** — list, create, edit and delete hot plugin descriptors. Changes apply in about a second.
-- **Fleet** — master connection status, last sync, applied plugins, manual sync.
+- **Fleet** — master connection status, last sync, applied plugins, hot-binary build/install states, manual sync.
 - **Logs** — the last 500 log lines.
 
 If you set `ui.token`, enter it in the small **ui token** box in the top bar. It is stored only in that browser's local storage.
@@ -248,7 +249,7 @@ There are two kinds:
 
 ### 1. Built-in (compiled) plugins
 
-Shipped with the binary and enabled in `plugins`:
+Shipped with the binary and enabled in `plugins`. These remain as a standalone fallback; the recommended, managed path is the master-distributed Go binaries below, which run the same detection code:
 
 ```json
 "plugins": [
@@ -345,6 +346,10 @@ Ready-to-run examples:
 - [`plugins/examples/node_plugin.js`](plugins/examples/node_plugin.js) — Node.js, built-in `http` only
 - [`plugins/examples/external.json`](plugins/examples/external.json) — descriptor for either
 
+#### Master-built Go binaries (signed hot plugins)
+
+The six CVE defenses ship as standalone Go programs under `plugin-src/cmd/`. The master cross-compiles them on demand for each agent's `GOOS/GOARCH` (agents need **no** Go toolchain), signs the manifest, and delivers the executable over the authenticated master link. See [Go plugin binaries](#go-plugin-binaries-built-on-demand) under Master server. Agents pin the master's Ed25519 public key in `master.plugin_pubkey` and verify signature + SHA-256 before running anything.
+
 ### Writing a compiled plugin
 
 Drop `plugin_<name>.go` in the repo root:
@@ -402,7 +407,8 @@ In each proxy's config:
   "url": "https://master.example.com:9090",
   "token": "a-long-random-shared-secret",
   "node_name": "edge-mumbai-01",
-  "poll_interval_sec": 10
+  "poll_interval_sec": 10,
+  "plugin_pubkey": "PASTE-FROM-THE-GO-BINARIES-TAB"
 }
 ```
 
@@ -420,6 +426,18 @@ In the master console's **Plugin library**:
 
 The node writes master-managed files as `master-<name>.json` in its `plugins_dir`, removing files the master no longer wants. Local descriptors are never deleted by the master.
 
+### Go plugin binaries (built on demand)
+
+The bundled CVE plugins (`cve-2026-114938`, `cve-2026-125812`, `cve-2026-129448`, `cve-2026-132165`/`136716`, `cve-2026-142748`, `cve-2026-145705`) are also standalone Go programs (`plugin-src/cmd/<name>`, sharing the `detect/` package with the compiled-in fallback). The master builds them itself — the master host needs a Go toolchain (`--master-go`, default `go` on PATH); agents need none:
+
+1. Each sync, an agent reports its `GOOS/GOARCH`. If the matching artifact is not built yet, the master queues a background cross-compile (`CGO_ENABLED=0`, `GOPROXY=off`, `-trimpath`) and replies `building` with an ETA and a retry interval; the agent keeps its last-good install (or none) and asks again when due. Failed builds report the error and retry after a backoff window.
+2. Finished artifacts are stored under `<master-dir>/artifacts/<name>/<version>/<os>/<arch>/` with a signed manifest (`manifest.json`): Ed25519 signature over name, version, generation, platform, SHA-256, size, entrypoint and source hash.
+3. The agent verifies the signature against its pinned `master.plugin_pubkey`, downloads the executable over the token-authenticated link, re-hashes it, and installs it atomically under `plugins_dir/bin/<name>/<version>-g<generation>/`. The descriptor (`master-hot-<name>.json`) is generated locally from the verified manifest — the master never supplies a command path. Each plugin binds `127.0.0.1:0` and publishes its port via an address file, so nodes run any number of them without port collisions.
+4. Tamper and rollback protection: a bad signature, a hash/size mismatch, a wrong-platform artifact, a generation lower than the installed one, or a same-generation artifact with a different hash is rejected and the previous install keeps running. An already-installed file whose bytes no longer hash to the signed digest is re-downloaded.
+5. Removal is total: deleting or disabling a binary in the **Go binaries** console tab erases its artifacts on the master immediately; on the next poll the agent deletes the executable tree, descriptor and address file, and the runtime stops the process. `Remove` additionally remembers the deletion across master restarts (use **Add back** to restore).
+
+Managing binaries: the console's **Go binaries** tab shows the signing public key + fingerprint (pin the key on every agent), per-plugin build state for the master's own platform, built platforms, and Build / Enable / Disable / Targets / Remove actions. Flags: `--master-go`, `--master-build-jobs` (parallel builds, default 1), `--master-artifacts`, `--master-build-cache`, `--master-signing-key`. The signing key is generated at `<master-dir>/plugin-signing.key` (mode `0600`) on first run and printed at startup — back it up; rotating it requires updating `plugin_pubkey` on every agent, and agents will reject new artifacts until their pin matches again.
+
 ### Master API
 
 All agent calls use `Authorization: Bearer <token>`.
@@ -436,6 +454,9 @@ All agent calls use `Authorization: Bearer <token>`.
 | `POST` | `/api/master/nodes/{id}/command` | Queue a plugin `reload` (or `sync`) |
 | `GET` | `/api/master/status` | Counts, uptime, version |
 | `GET` | `/api/master/logs` | Recent master activity |
+| `GET` | `/api/master/artifact/{name}/{version}/{os}/{arch}` | Download a built plugin executable (agent token + node header; only plugins assigned to that node) |
+| `GET` | `/api/master/binaries` | Binary library state, signing public key/fingerprint, build states |
+| `POST` | `/api/master/binaries/{name}/build\|enable\|disable\|remove\|add\|targets` | Build now, enable/disable, delete artifacts, restore, or set target nodes |
 
 ---
 
@@ -456,7 +477,8 @@ All agent calls use `Authorization: Bearer <token>`.
 ### Plugins
 
 - Descriptor file names are restricted to `[A-Za-z0-9._-]+.json`; symlinks are ignored.
-- External plugin commands are allowlisted; URLs are loopback-only unless explicitly allowed.
+- External plugin commands are allowlisted; URLs are loopback-only unless explicitly allowed. The one automatic exception is executables the agent itself installed and hash-verified under `plugins_dir/bin` (master-built Go binaries) — descriptors elsewhere still cannot name arbitrary absolute paths.
+- Master-built Go binaries are Ed25519-signed manifests verified against the agent-pinned `master.plugin_pubkey`, SHA-256 re-checked after download and on every sync before an installed file is trusted, generation-checked against rollback, platform-checked, and installed atomically with a locally generated descriptor. Agents without a pinned key refuse all master binaries.
 - Plugin processes receive `PATH`, locale/temp variables and their own declared `env` only.
 - Panics in the plugin chain fail closed; plugin failures/timeouts fail open by default to protect availability. Tune per plugin with `fail_mode`.
 - Verdict bodies are size-capped, timeouts are capped, and in-flight calls are capped. Nothing queues unboundedly.

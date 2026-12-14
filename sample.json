@@ -31,20 +31,14 @@
     "bind": "127.0.0.1:7878"
   },
   "plugins_dir": "plugins",
-  "plugins": [
-    { "name": "cve-2026-142748", "enabled": true, "config": { "action": "block" } },
-    { "name": "cve-2026-132165", "enabled": true, "config": { "action": "block" } },
-    { "name": "cve-2026-145705", "enabled": true, "config": { "action": "block" } },
-    { "name": "cve-2026-114938", "enabled": true, "config": { "action": "block" } },
-    { "name": "cve-2026-125812", "enabled": true, "config": { "action": "block" } },
-    { "name": "cve-2026-129448", "enabled": true, "config": { "action": "block" } }
-  ],
+  "plugins": [],
   "master": {
     "enabled": false,
     "url": "",
     "token": "",
     "node_id": "",
     "node_name": "",
-    "poll_interval_sec": 10
+    "poll_interval_sec": 10,
+    "plugin_pubkey": ""
   }
 }

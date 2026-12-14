@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "plugins": [
+    {
+      "name": "cve-2026-114938",
+      "version": "1.0.0",
+      "package": "./plugin-src/cmd/cve-2026-114938",
+      "entrypoint": "cve-2026-114938",
+      "description": "Java4Shell: blocks the Base64 memory-corruption trigger in any header, query, path or (gzip/deflate) body before it reaches a vulnerable JVM.",
+      "fail_mode": "closed",
+      "action": "block",
+      "timeout_ms": 1000,
+      "max_concurrent": 32
+    },
+    {
+      "name": "cve-2026-125812",
+      "version": "1.0.0",
+      "package": "./plugin-src/cmd/cve-2026-125812",
+      "entrypoint": "cve-2026-125812",
+      "description": "WP Rocket RCE: blocks rocket_beacon requests carrying a .php destination, the foreign-host fonts.googleapis.com trick, or a .. traversal.",
+      "fail_mode": "closed",
+      "action": "block",
+      "timeout_ms": 1000,
+      "max_concurrent": 32
+    },
+    {
+      "name": "cve-2026-129448",
+      "version": "1.0.0",
+      "package": "./plugin-src/cmd/cve-2026-129448",
+      "entrypoint": "cve-2026-129448",
+      "description": "Apache Roller XML-RPC deserialization RCE: blocks ex:serializable payloads, character-reference/prefix evasions and ;jsessionid path forms.",
+      "fail_mode": "closed",
+      "action": "block",
+      "timeout_ms": 1000,
+      "max_concurrent": 32
+    },
+    {
+      "name": "cve-2026-132165",
+      "version": "1.0.0",
+      "package": "./plugin-src/cmd/cve-2026-132165",
+      "entrypoint": "cve-2026-132165",
+      "description": "Drupal Fail2Install (and CVE-2026-136716): blocks the core installer in exact, PATH_INFO, trailing-dot, path-param and ADS forms at any mount prefix.",
+      "fail_mode": "closed",
+      "action": "block",
+      "timeout_ms": 1000,
+      "max_concurrent": 32
+    },
+    {
+      "name": "cve-2026-142748",
+      "version": "1.0.0",
+      "package": "./plugin-src/cmd/cve-2026-142748",
+      "entrypoint": "cve-2026-142748",
+      "description": "NemesIIS (ASP.NET): blocks the runtime-compilation exploit pattern, WinSxS target shape and encoded line separators in path and query.",
+      "fail_mode": "closed",
+      "action": "block",
+      "timeout_ms": 1000,
+      "max_concurrent": 32
+    },
+    {
+      "name": "cve-2026-145705",
+      "version": "1.0.0",
+      "package": "./plugin-src/cmd/cve-2026-145705",
+      "entrypoint": "cve-2026-145705",
+      "description": "IIS2Bleed: blocks 8.3 short-name probes (WEB~1.CON and disguised forms) and multipart/inverted Range requests that trigger the http.sys over-read.",
+      "fail_mode": "closed",
+      "action": "block",
+      "timeout_ms": 1000,
+      "max_concurrent": 32
+    }
+  ]
+}

@@ -5,30 +5,21 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"path"
 	"strings"
+
+	"chakravyuh/detect"
 )
 
-// CVE-2026-132165 "Fail2Install" (CVSS 9.8, CISA KEV, exploited from
-// 2026-11-19): unauthenticated site takeover/RCE via the Drupal core
-// installer, which under some conditions lets an attacker reinstall an
-// existing site. CVE-2026-136716 is the follow-up for the same installer in
-// unusual/incomplete install states. Drupal's own interim mitigation is to
-// block remote access to /core/install.php — which is exactly this plugin.
-// The real fix is updating Drupal core and running update.php.
-//
-// Production sites never legitimately serve the installer; fresh installs
-// through this proxy are the one deliberate casualty (use "log" mode then).
-
+// CVE-2026-132165 "Fail2Install" and CVE-2026-136716: unauthenticated access
+// to the Drupal core installer. Detection lives in package detect so the
+// standalone Go plugin binary built by the master runs the exact same rules.
 type drupalInstallerPlugin struct {
 	name   string
-	action string // "block" (default) or "log"
+	action string
 }
 
 func init() {
 	RegisterPlugin("cve-2026-132165", drupalInstallerFactory("cve-2026-132165"))
-	// Follow-up CVE, same installer path and same mitigation: registering the
-	// same factory under its own name so each CVE can be enabled by name.
 	RegisterPlugin("cve-2026-136716", drupalInstallerFactory("cve-2026-136716"))
 }
 
@@ -70,30 +61,5 @@ func (p *drupalInstallerPlugin) Wrap(next http.Handler) http.Handler {
 }
 
 func matchDrupalInstaller(paths []string) (string, bool) {
-	for _, p := range paths {
-		decoded := strings.ReplaceAll(foldForMatch(decodeRounds(p)), `\`, "/")
-		// Per-segment normalization for forms Apache/PHP still executes as
-		// install.php (verified against Drupal 11.4.12/Apache):
-		//   PATH_INFO        /core/install.php/x        (prefix match below)
-		//   path parameter   /core/install.php;.css     (;... stripped)
-		//   trailing dot     /core/install.php.         (. / space stripped)
-		//   ADS suffix       /core/install.php::$DATA   (:... stripped)
-		//   NUL suffix       /core/install.php%00.txt   (cut at NUL)
-		segs := strings.Split(decoded, "/")
-		for i, seg := range segs {
-			if j := strings.IndexAny(seg, ";:\x00"); j >= 0 {
-				seg = seg[:j]
-			}
-			segs[i] = strings.TrimRight(seg, ". ")
-		}
-		cleaned := path.Clean("/" + strings.Join(segs, "/"))
-		switch {
-		// Suffix (any mount prefix, as before) or PATH_INFO continuation.
-		case strings.HasSuffix(cleaned, "/core/install.php") || strings.Contains(cleaned, "/core/install.php/"):
-			return "drupal-installer", true
-		case cleaned == "/install.php" || strings.HasPrefix(cleaned, "/install.php/"):
-			return "drupal-installer-root", true
-		}
-	}
-	return "", false
+	return detect.MatchDrupalInstaller(paths)
 }

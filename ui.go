@@ -46,12 +46,17 @@ type cliOptions struct {
 	uiBind       string
 	help         bool
 
-	master         bool
-	masterBind     string
-	masterToken    string
-	masterDir      string
-	masterUIToken  string
-	masterAllowAny bool
+	master            bool
+	masterBind        string
+	masterToken       string
+	masterDir         string
+	masterUIToken     string
+	masterAllowAny    bool
+	masterArtifactDir string
+	masterBuildCache  string
+	masterGo          string
+	masterBuildJobs   int
+	masterSigningKey  string
 }
 
 var (
@@ -102,6 +107,40 @@ func parseCLIArgs(args []string) (cliOptions, error) {
 			o.masterUIToken = val
 		case "--master-allow-any-bind":
 			o.masterAllowAny = true
+		case "--master-artifacts":
+			val, i, hasVal = nextValue(args, i, hasVal, name)
+			if !hasVal {
+				return o, fmt.Errorf("%s needs a value", name)
+			}
+			o.masterArtifactDir = val
+		case "--master-build-cache":
+			val, i, hasVal = nextValue(args, i, hasVal, name)
+			if !hasVal {
+				return o, fmt.Errorf("%s needs a value", name)
+			}
+			o.masterBuildCache = val
+		case "--master-go":
+			val, i, hasVal = nextValue(args, i, hasVal, name)
+			if !hasVal {
+				return o, fmt.Errorf("%s needs a value", name)
+			}
+			o.masterGo = val
+		case "--master-build-jobs":
+			val, i, hasVal = nextValue(args, i, hasVal, name)
+			if !hasVal {
+				return o, fmt.Errorf("%s needs a value", name)
+			}
+			n, err := strconv.Atoi(val)
+			if err != nil || n < 1 || n > 16 {
+				return o, fmt.Errorf("--master-build-jobs must be 1-16")
+			}
+			o.masterBuildJobs = n
+		case "--master-signing-key":
+			val, i, hasVal = nextValue(args, i, hasVal, name)
+			if !hasVal {
+				return o, fmt.Errorf("%s needs a value", name)
+			}
+			o.masterSigningKey = val
 		case "--ui":
 			if hasVal {
 				b, err := strconv.ParseBool(val)
@@ -179,6 +218,11 @@ func printUsage() {
 	fmt.Println("  --master-dir=<path>       plugin library dir (default master-plugins)")
 	fmt.Println("  --master-ui-token=<tok>   extra token for the master UI")
 	fmt.Println("  --master-allow-any-bind   allow a non-loopback bind without TLS")
+	fmt.Println("  --master-go=<path>        Go binary used to build plugins (default: go on PATH)")
+	fmt.Println("  --master-build-jobs=<n>   parallel plugin builds (1-16, default 1)")
+	fmt.Println("  --master-artifacts=<dir>  built plugin store (default <master-dir>/artifacts)")
+	fmt.Println("  --master-build-cache=<d>  build cache dir (default <master-dir>/build-cache)")
+	fmt.Println("  --master-signing-key=<f>  Ed25519 signing key (default <master-dir>/plugin-signing.key)")
 }
 
 // resolveUI decides attached-UI enablement/bind in proxy mode:
@@ -732,7 +776,7 @@ const defaultConfigJSON = `{
   "plugins_dir": "plugins",
   "plugins": [],
   "ui": { "enabled": true, "bind": "127.0.0.1:7878" },
-  "master": { "enabled": false }
+  "master": { "enabled": false, "plugin_pubkey": "" }
 }
 `
 

@@ -8,6 +8,7 @@ Only `*.json` files at the top level are loaded; this README and the `examples/`
 
 - `rules` — declarative matching, no runtime, zero dependencies.
 - `external` — your own program in any language, speaking JSON over HTTP.
+- Master-built Go binaries — the bundled CVE plugins, cross-compiled and signed by the master and installed under `bin/` by the agent (descriptors `master-hot-<name>.json` are generated locally). See "Go plugin binaries (built on demand)" in the root README.
 
 See the **Plugins** section of the root [README](../README.md) for field reference, fail modes and the master server.
 
