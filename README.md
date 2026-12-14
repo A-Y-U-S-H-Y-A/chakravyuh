@@ -21,6 +21,8 @@ Chakravyuh ("chakra-vyuh", a defensive formation) sits in front of your applicat
 - [Web UI](#web-ui)
 - [Plugins](#plugins)
 - [Master server](#master-server)
+  - [Fleet concepts: master, agents, and how sync works](#fleet-concepts-master-agents-and-how-sync-works)
+  - [Deployment setups](#deployment-setups)
 - [Security model](#security-model)
 - [Built-in CVE defenses](#built-in-cve-defenses)
 - [Troubleshooting](#troubleshooting)
@@ -382,6 +384,54 @@ Rebuild and add it to `plugins`. Compiled plugins are trusted code.
 
 One master controls many Chakravyuh nodes.
 
+### Fleet concepts: master, agents, and how sync works
+
+The code and UI call the fleet members **agents** (the master console also says "nodes" — they are the same thing; you may also hear them called slaves). An agent is a completely normal Chakravyuh proxy that additionally polls a master. Nothing about the proxy itself changes: same config file, same ports, same plugin chain. The master is an optional control plane bolted on top.
+
+```
+                        ┌─────────────────────────────────────────────┐
+                        │  MASTER                                     │
+                        │  • descriptor library (master-plugins/)     │
+   operator ──console──▶│  • Go toolchain + artifact store + signing  │
+                        │    key (builds CVE binaries on demand)      │
+                        └───────────────▲───────────────▲─────────────┘
+                     sync (pull)        │               │  sync (pull)
+                   descriptors +        │               │  descriptors +
+                   signed binaries      │               │  signed binaries
+                        ┌───────────────┴───┐   ┌───────┴───────────────┐
+                        │  AGENT (this proxy)│   │  AGENT (this proxy) │
+                        │  plugins_dir/     │   │  plugins_dir/         │
+                        │   master-<x>.json │   │   master-<x>.json     │
+                        │   master-hot-*.   │   │   master-hot-*.       │
+                        │   bin/<plugin>/…  │   │   bin/<plugin>/…      │
+                        │  + local plugins  │   │  + local plugins      │
+                        └───────────────────┘   └───────────────────────┘
+```
+
+**Pull, never push-in.** The master never dials into an agent. Every `poll_interval_sec` (default 10s) each agent POSTs a heartbeat to `/api/master/sync` carrying its node id, OS/arch, applied descriptors and installed binary versions. The master replies with everything currently assigned to that node. Changes made in the console therefore land on every selected agent within one poll interval — and an agent that is offline simply catches up on its next successful poll.
+
+**What one sync does on the agent:**
+
+1. Store each assigned descriptor as `master-<file>.json` in `plugins_dir` (validated first, written atomically) and delete `master-*.json` files the master no longer assigns. Files you created locally are never touched.
+2. For Go binaries: verify each signed manifest against the pinned `master.plugin_pubkey`, download the matching `GOOS/GOARCH` executable over the authenticated link, re-check its SHA-256, and install it under `plugins_dir/bin/<name>/<version>-g<generation>/` with a locally generated `master-hot-<name>.json` descriptor. Plugins whose build is still running keep their last-good install.
+3. Reload the plugin chain (the directory watcher also picks changes up on its own within ~1s) and start/stop plugin processes to match.
+
+**Autonomy and trust boundaries.** Agents are not dumb terminals:
+
+- If the master is down or unreachable, the agent keeps running with exactly the configuration it already has; the Fleet tab shows the sync error. Protecting your app never depends on the master being up.
+- The master **cannot** run arbitrary commands on an agent. Descriptor commands are allowlist-checked, and binary descriptors are generated on the agent from signed manifests — the master supplies no command path. The one automatic exception is executables the agent itself verified and installed under `plugins_dir/bin`.
+- Whoever holds the fleet token can push blocking rules to agents, and whoever holds the signing key (`plugin-signing.key` on the master) can sign binaries agents will trust. Treat both like SSH keys: TLS (or VPN/loopback) in transit, tokens 16+ characters, master console loopback-only or behind `--master-ui-token`.
+- Removing a plugin at the master removes the whole footprint on the agent at the next poll — descriptor file, executable tree, address file and state record — for binaries and descriptors alike.
+
+| Term | Meaning |
+|---|---|
+| Master | Central server (`Chakravyuh master`) holding the plugin library and binary store. |
+| Agent / node | A proxy pointed at a master via the `master` config block. |
+| Descriptor | A `*.json` file in `plugins_dir` (`rules` or `external`). Master-pushed copies are prefixed `master-`. |
+| Binary plugin | A standalone Go executable the master cross-compiled, signed and delivered; descriptor `master-hot-<name>.json`, payload under `bin/`. |
+| Generation | Monotonic build counter in the signed manifest; agents refuse older generations (anti-rollback). |
+| Signing key | Ed25519 keypair generated in the master dir. Private half signs; agents pin only the public half (`master.plugin_pubkey`). |
+
 ### Start the master
 
 ```bash
@@ -396,6 +446,8 @@ One master controls many Chakravyuh nodes.
 - The token is required (16+ characters). Use HTTPS in front of the master for any non-loopback deployment.
 - A non-loopback bind needs `--master-ui-token` unless you pass `--master-allow-any-bind`.
 - Behind a reverse proxy, always set `--master-ui-token`: proxied requests arrive from loopback, so the console would otherwise be reachable without a password.
+- Keep `--master-dir` on persistent storage and back it up. It contains the descriptor library, `binary-plugins.json` (binary library + generation counter) and — most importantly — `plugin-signing.key`. Losing the signing key means re-pinning a new public key on every agent; losing `binary-plugins.json` resets generations, which agents will (correctly) treat as rollback attempts. `build-cache/` is disposable; `artifacts/` can always be rebuilt.
+- A Go toolchain on the master host (`go` on PATH, or `--master-go`) is only needed if you use Go binaries. Descriptor-only fleets run fine without it — the console warns when `go` is missing, and binary builds then report that error to agents instead of hanging.
 
 ### Connect a node
 
@@ -413,6 +465,70 @@ In each proxy's config:
 ```
 
 Restart the proxy once. It appears in the master console under **Fleet**.
+
+Enrolment checklist (do these in order):
+
+1. Start the master and open its console. In the **Go binaries** tab, copy the signing **public key** (also printed in the master startup log).
+2. Put that key in each agent's `master.plugin_pubkey` **before** its first sync if you want binaries accepted from the start. Without a pin the agent still accepts descriptor plugins, but refuses every executable (Fleet shows `untrusted`).
+3. Start/restart the proxy. Confirm in the master console **Fleet** tab that the node is online and shows its OS/arch; confirm on the agent's **Fleet** tab that the signing key shows as pinned.
+4. Enable the plugins you want (consoles default: all six CVE binaries enabled for `*`). The first sync for a platform triggers background builds — watch them go green in **Go binaries**, then check the agent's Fleet tab lists the binaries as installed.
+
+### Deployment setups
+
+#### A. Single standalone proxy (no master)
+
+One machine, no fleet. Copy `sample.json` to `chakravyuh.json`, set ports and leave `master.enabled: false`. Protect it with either or both of:
+
+- compiled-in plugins listed in `plugins` (need a proxy restart to change), and/or
+- local hot descriptors dropped into `plugins_dir` (apply within ~1s, no restart).
+
+Choose this when there is exactly one proxy to run.
+
+#### B. Fleet on a LAN / VPN (the normal master setup)
+
+One always-on host runs the master; every proxy host runs an agent. The master host does **not** sit in the traffic path — agents keep proxying locally even if it dies.
+
+1. On the master host: install Go (only needed for binaries), run `Chakravyuh master` (see above) behind TLS or on a trusted network/VPN, and keep `--master-dir` backed up.
+2. On each proxy host: build/copy the binary for that OS/arch (`GOOS`/`GOARCH` cross-compiles work fine), add the `master` block shown under [Connect a node](#connect-a-node) — including `plugin_pubkey` from step 1 of the enrolment checklist — and run the proxy as a service.
+3. Manage everything from the console: descriptor library for rules/external plugins, **Go binaries** tab for the bundled CVE plugins (enable/disable, per-node targets, remove), **Fleet** tab for node status and reload commands.
+
+Targeting: both descriptors and binaries carry a node list (`*` = every agent, or explicit node IDs), so e.g. the IIS-specific plugins can go only to the Windows/IIS agents while Java4Shell goes to the Java fleet. A new agent with `*` targeting starts receiving — and building — everything on its first syncs.
+
+#### C. Agents in containers (Docker)
+
+Verified against Debian 12, Ubuntu 24.04, Alpine 3.20 (musl), Fedora 41 and Alpine arm64. Three constraints matter:
+
+- **Binary arch must match the container.** Mount the `linux/amd64` (or `arm64`) build. Plugin executables arrive as static Go binaries, so they run on glibc and musl images alike with no extra packages.
+- **The app must be reachable at `127.0.0.1:<private_port>` inside the agent's network namespace.** Chakravyuh always proxies to loopback, so a backend in a *separate* container on a Docker network is not reachable that way. Run the app in the same container (supervisor `target_executable`, or a background process), share the network namespace (`--network container:<app>`), or forward the app into the agent container's loopback.
+- **`master.url` needs HTTPS** for any non-loopback hostname — including `host.docker.internal` and container names. Put a TLS terminator in front of the master (nginx in the test setup, on the agents' Docker network):
+
+  ```nginx
+  # nginx container, agents' network; cert SAN must match the name agents use
+  server {
+      listen 19090 ssl;
+      ssl_certificate /certs/tls.crt;
+      ssl_certificate_key /certs/tls.key;
+      location / {
+          proxy_pass http://host.docker.internal:19090;   # or the master host/container
+          proxy_set_header Host $host;
+          proxy_set_header X-Forwarded-For $remote_addr;
+      }
+  }
+  ```
+
+  Mount the CA cert into the agent and point Go at it with `SSL_CERT_FILE`; mount `plugins_dir` on a volume if installs should survive container recreation (otherwise the agent simply re-downloads verified copies after recreation):
+
+  ```bash
+  docker run -d --name agent --network fleet \
+    -e SSL_CERT_FILE=/opt/ca.pem \
+    -v ./chakravyuh-linux-amd64:/opt/chakravyuh:ro \
+    -v ./agent.json:/opt/agent.json:ro \
+    -v ./tls.crt:/opt/ca.pem:ro \
+    -v chakravyuh-agent-plugins:/agent-plugins \
+    <image> sh -c 'cp /opt/chakravyuh /tmp/chakravyuh && chmod +x /tmp/chakravyuh && exec /tmp/chakravyuh /opt/agent.json --no-ui'
+  ```
+
+  (`agent.json` is the normal proxy config with `plugins_dir: "/agent-plugins"` and `master.url: "https://<proxy-host>:19090"`.)
 
 ### Control plugins from the master
 
@@ -525,7 +641,22 @@ A plugin is blocking. Check the log line naming the plugin and rule. Switch it t
 The backend is down or the private port is wrong. `502` comes from Chakravyuh; `403` comes from a plugin.
 
 **Master node stays offline**
-The node cannot reach `master.url`, or the token differs. The node UI's **Fleet** tab shows the last error verbatim.
+The node cannot reach `master.url`, or the token differs. The node UI's **Fleet** tab shows the last error verbatim. Also check the HTTPS rule: a non-loopback `master.url` (including container hostnames like `host.docker.internal`) must be `https://` — see [Deployment setups](#deployment-setups).
+
+**Binaries are `untrusted` / refused on the agent**
+`master.plugin_pubkey` is empty or does not match the master's signing key, so the agent refuses master-supplied executables (descriptor plugins still work). Copy the public key from the master console's **Go binaries** tab (or the master startup log) into the agent config and restart the proxy. If you rotated the master's signing key, every agent needs the new pin before it will accept builds again.
+
+**Binaries stuck at `building`, or builds `failed`**
+The master builds in the background and reports ETA/retry windows meanwhile; check the error shown in the console's **Go binaries** tab. The usual cause is a missing Go toolchain on the master host (`go_available` in that tab / master startup log). Builds retry automatically after a backoff once the cause is fixed.
+
+**`rollback-blocked` after restoring or resetting the master**
+Agents remember the highest manifest generation they installed in `plugins_dir/.master-binaries.json`. If the master's generation counter went backwards (restored backup, lost `binary-plugins.json`), agents refuse the "older" artifacts. Restore a consistent master backup if you can; as a deliberate break-glass only, delete `.master-binaries.json` on the agent — the next sync reinstalls the current signed artifacts and starts a fresh anti-rollback floor.
+
+**A pushed plugin isn't blocking (but shows installed)**
+Check both logs. The agent log should show `hot plugins: loaded […]` including the plugin, and the plugin process `listening` line. If the process failed to start it is excluded for that reload and the log says why (usually the command allowlist for hand-written descriptors; master binaries under `plugins_dir/bin` are exempt). Note the plugin's `fail_mode`: with `closed`, a dead/saturated plugin blocks traffic rather than passing it — a sudden wall of 403s after a change usually means the plugin process died, not that it is matching.
+
+**Removed a plugin but the agent still blocks**
+Removal lands on the agent's next poll. Check the agent Fleet tab's last sync and last error; an offline agent applies removals only when it reconnects. The built artifacts are deleted on the master immediately, so the console state is the source of truth for what *will* run.
 
 **UI works locally but not from another machine**
 That is intentional. Set `ui.bind` to a reachable address, set `ui.token`, and firewall it.
